@@ -113,7 +113,6 @@ export default function App() {
   const [moduleDescription,setModuleDescription] = useState("");
   const [moduleType,setModuleType] = useState("");
   const [moduleCategory,setModuleCategory] = useState("");
-  const [modulePriority,setModulePriority] = useState("NORMAL");
   const [moduleExtra,setModuleExtra] = useState("");
   const [reportRows,setReportRows] = useState<Record<string,any[]>>({});
   const [moduleAction,setModuleAction] = useState("");
@@ -735,57 +734,58 @@ export default function App() {
   };
 
   const resetModuleForm=()=>{
-    setModuleTitle("");setModuleDescription("");setModuleType("");setModuleCategory("");setModulePriority("NORMAL");setModuleExtra("");
+    setModuleTitle("");setModuleDescription("");setModuleType("");setModuleCategory("");setModuleExtra("");
     setModuleAnonymous(false);
 setGrievanceAttachment(null);setModuleBranch("ADMINISTRATION");setModuleRequiredDate("");setModuleActionRequested("");
     setModuleSelected(null);setModuleShowForm(false);setGrievanceEntryChoice(null);
   };
 
   const resolveServiceWorkflow=async()=>{
-    let branch=moduleBranch||"ADMINISTRATION", manager="", servicesApprover="", reviewApprover="";
-    let branchId="";
+    const branch = moduleBranch === "NAQIL" ? "NAQIL" : "HEAD_OFFICE";
+    let manager="", servicesApprover="", reviewApprover="";
+
     try{
-      const ew=await supabase.from("employee_workflow_assignments").select("branch_id,manager_employee_id,valid_from,valid_until,is_active,id").eq("employee_id",String((employee as any)?.id||"")).eq("is_active",true).order("valid_from",{ascending:false,nullsFirst:false}).limit(1).maybeSingle();
-      if(!ew.error && ew.data){
-        branchId=String(ew.data.branch_id||"");
-        if(ew.data.manager_employee_id){
-          const mq=await supabase.from("employees").select("employee_number").eq("id",ew.data.manager_employee_id).maybeSingle();
-          if(!mq.error && mq.data) manager=String(mq.data.employee_number||"");
-        }
-        const localBranch=(workflowData.branches||[]).find((b:any)=>String(pick(b,["id","branch_id"],""))===branchId);
-        branch=String(pick(localBranch,["branch_code","code"],branch));
+      const ew=await supabase
+        .from("employee_workflow_assignments")
+        .select("manager_employee_id")
+        .eq("employee_id",(employee as any)?.id||"")
+        .eq("is_active",true)
+        .lte("valid_from",new Date().toISOString().slice(0,10))
+        .or("valid_until.is.null,valid_until.gte."+new Date().toISOString().slice(0,10))
+        .order("valid_from",{ascending:false})
+        .limit(1)
+        .maybeSingle();
+      if(!ew.error && ew.data?.manager_employee_id){
+        const m=await supabase.from("employees").select("employee_number").eq("id",ew.data.manager_employee_id).eq("is_active",true).maybeSingle();
+        if(!m.error) manager=String(m.data?.employee_number||"");
       }
     }catch(_e){}
+
     try{
-      if(branchId){
-        const ba=await supabase.from("workflow_branch_approvers").select("id,user_id,role_code,is_active,created_at").eq("branch_id",branchId).eq("is_active",true);
-        for(const a of ba.data||[]){
-          const pq=await supabase.from("user_profiles").select("employee_id").eq("user_id",a.user_id).maybeSingle();
-          if(pq.data?.employee_id){
-            const eq=await supabase.from("employees").select("employee_number").eq("id",pq.data.employee_id).maybeSingle();
-            const no=String(eq.data?.employee_number||"");
-            if(String(a.role_code)==="SERVICES_ADMIN") servicesApprover=no;
-            if(String(a.role_code)==="REQUEST_AUDITOR") reviewApprover=no;
+      const b=await supabase.from("workflow_branches").select("id").eq("branch_code",branch).eq("is_active",true).maybeSingle();
+      if(!b.error && b.data?.id){
+        const ba=await supabase
+          .from("workflow_branch_approvers")
+          .select("role_code,user_id")
+          .eq("branch_id",b.data.id)
+          .eq("is_active",true);
+        if(!ba.error){
+          for(const a of ba.data||[]){
+            const role=String(a.role_code||"");
+            const uid=String(a.user_id||"");
+            if(!uid) continue;
+            const ep=await supabase.from("user_profiles").select("employee_id").eq("user_id",uid).maybeSingle();
+            const eid=ep.data?.employee_id;
+            if(!eid) continue;
+            const ee=await supabase.from("employees").select("employee_number").eq("id",eid).eq("is_active",true).maybeSingle();
+            const no=String(ee.data?.employee_number||"");
+            if(role==="SERVICES_ADMIN" && !servicesApprover) servicesApprover=no;
+            if(role==="REQUEST_AUDITOR" && !reviewApprover) reviewApprover=no;
           }
         }
       }
     }catch(_e){}
-    if(!manager){
-      try{
-        const local=(workflowData.managers||[]).find((m:any)=>employeeNoOf(m)===String(employee?.employee_number||""));
-        manager=String(pick(local,["manager_employee_number","manager_number"],""));
-      }catch(_e){}
-    }
-    if(!servicesApprover || !reviewApprover){
-      const local=workflowData.branch_approvers||[];
-      for(const a of local){
-        const aBranch=String(pick(a,["branch_code","code"],""));
-        if(aBranch && aBranch!==branch) continue;
-        const role=String(pick(a,["role_code","approver_role"],"")); const no=employeeNoOf(a);
-        if(role==="SERVICES_ADMIN" && no) servicesApprover=no;
-        if(role==="REQUEST_AUDITOR" && no) reviewApprover=no;
-      }
-    }
+
     return {branch,manager,servicesApprover,reviewApprover};
   };
 
@@ -794,10 +794,16 @@ setGrievanceAttachment(null);setModuleBranch("ADMINISTRATION");setModuleRequired
     const caseNumber=String(pick(caseData,["grievance_number","suggestion_number","case_number","request_number"],""));
     const title=String(pick(caseData,["subject","title"],"طلب موظف"));
     if(!caseId) throw new Error("تم إنشاء الطلب، لكن لم يتم إرجاع رقم السجل لربطه بالمدير المباشر.");
+
+    const branchCode=moduleBranch === "NAQIL" ? "NAQIL" : "HEAD_OFFICE";
     const rr=await supabase.rpc("route_employee_case",{
-      p_case_type:caseType,p_case_id:caseId,p_case_number:caseNumber,p_title:title,
+      p_case_type:caseType,
+      p_case_id:caseId,
+      p_case_number:caseNumber,
+      p_title:title,
       p_requester_employee_number:String(employee?.employee_number||""),
-      p_requester_employee_name:String(employee?.employee_name||"")
+      p_requester_employee_name:String(employee?.employee_name||""),
+      p_branch_code:branchCode
     });
     if(rr.error) throw rr.error;
     return rr.data;
@@ -833,6 +839,10 @@ setGrievanceAttachment(null);setModuleBranch("ADMINISTRATION");setModuleRequired
           const q=await supabase.from("grievances").select("id,grievance_number,subject,title").eq("created_by",user.id).order("created_at",{ascending:false}).limit(1).maybeSingle();
           if(q.error) throw q.error; grievanceRow=q.data;
         }
+        if(grievanceRow?.id){
+          const ub=await supabase.from("grievances").update({branch_code:moduleBranch === "NAQIL" ? "NAQIL" : "HEAD_OFFICE"}).eq("id",grievanceRow.id);
+          if(ub.error) throw ub.error;
+        }
         await routeCreatedCase(grievanceEntryChoice==="APPEAL"?"APPEAL":"GRIEVANCE",grievanceRow,user.id);
         if(grievanceAttachment?.uri && grievanceRow?.id){
           try{
@@ -857,12 +867,16 @@ setGrievanceAttachment(null);setModuleBranch("ADMINISTRATION");setModuleRequired
         if(!moduleCategory) throw new Error("اختر تصنيف المقترح.");
         if(!moduleDescription.trim()) throw new Error("أدخل تفاصيل المقترح.");
         const cat=moduleLookups.find((x:any)=>String(x.id)===String(moduleCategory));
-        const r=await supabase.rpc("create_suggestion",{p_category_code:String(pick(cat,["category_code"],moduleType||"GENERAL")),p_title:moduleTitle.trim(),p_description:moduleDescription.trim(),p_expected_benefit:moduleExtra.trim()||null,p_requested_action:moduleActionRequested||null,p_proposer_employee_id:(employee as any)?.id||null,p_department_id:(employee as any)?.department_id||null,p_priority:modulePriority});
+        const r=await supabase.rpc("create_suggestion",{p_category_code:String(pick(cat,["category_code"],moduleType||"GENERAL")),p_title:moduleTitle.trim(),p_description:moduleDescription.trim(),p_expected_benefit:moduleExtra.trim()||null,p_requested_action:moduleActionRequested||null,p_proposer_employee_id:(employee as any)?.id||null,p_department_id:(employee as any)?.department_id||null});
         if(r.error) throw r.error;
         let suggestionRow:any = Array.isArray(r.data)?r.data[0]:r.data;
         if(!suggestionRow?.id){
           const q=await supabase.from("suggestions").select("id,suggestion_number,title").eq("created_by",user.id).order("created_at",{ascending:false}).limit(1).maybeSingle();
           if(q.error) throw q.error; suggestionRow=q.data;
+        }
+        if(suggestionRow?.id){
+          const ub=await supabase.from("suggestions").update({branch_code:moduleBranch === "NAQIL" ? "NAQIL" : "HEAD_OFFICE"}).eq("id",suggestionRow.id);
+          if(ub.error) throw ub.error;
         }
         await routeCreatedCase("SUGGESTION",suggestionRow,user.id);
         Alert.alert("تم التقديم","تم تقديم المقترح وتحويله إلى المدير المباشر.");
@@ -875,7 +889,7 @@ setGrievanceAttachment(null);setModuleBranch("ADMINISTRATION");setModuleRequired
           p_service_code:String(pick(st,["service_code"],"OTHER")),p_title:moduleTitle.trim(),p_description:moduleDescription.trim(),
           p_requester_employee_number:String(employee?.employee_number||""),p_branch_code:wf.branch,p_manager_employee_number:wf.manager||null,
           p_services_approver_employee_number:wf.servicesApprover||null,p_review_approver_employee_number:wf.reviewApprover||null,
-          p_priority:modulePriority,p_required_date:moduleRequiredDate.trim()||null
+          p_required_date:moduleRequiredDate.trim()||null
         });
         if(r.error) throw r.error;
         Alert.alert("تم التقديم","تم تقديم طلب الخدمة وتحويله إلى مسار الموافقات.");
@@ -1247,9 +1261,9 @@ setGrievanceAttachment(null);setModuleBranch("ADMINISTRATION");setModuleRequired
             </View>
           </>}
           {activeModule==="assets"&&<><Field label="رمز الأصل" value={moduleExtra} onChangeText={setModuleExtra} placeholder="مثال: AST-0001"/><Field label="اسم الأصل" value={moduleTitle} onChangeText={setModuleTitle} placeholder="اسم الأصل"/><Text style={s.label}>تصنيف الأصل</Text><View style={s.chips}>{moduleLookups.map((x:any)=><Pressable key={String(x.id)} onPress={()=>setModuleCategory(String(x.id))} style={[s.chip,moduleCategory===String(x.id)&&s.chipActive]}><Text style={[s.chipText,moduleCategory===String(x.id)&&s.white]}>{String(pick(x,["category_name","category_code"],"تصنيف"))}</Text></Pressable>)}</View><Field label="الرقم الوظيفي للعهدة" value={moduleEmployeeNo} onChangeText={setModuleEmployeeNo} keyboardType="numeric" placeholder="رقم الموظف المستلم"/><Field label="تفاصيل الأصل" value={moduleDescription} onChangeText={setModuleDescription} placeholder="الوصف" multiline/></>}
-          {activeModule==="grievances"&&grievanceEntryChoice&&<><Text style={s.label}>التصنيف</Text><View style={s.chips}>{moduleLookups.map((x:any)=><Pressable key={String(x.id)} onPress={()=>setModuleCategory(String(x.id))} style={[s.chip,moduleCategory===String(x.id)&&s.chipActive]}><Text style={[s.chipText,moduleCategory===String(x.id)&&s.white]}>{String(pick(x,["category_name","category_code"],"تصنيف"))}</Text></Pressable>)}</View><Field label="نوع الشكوى" value={moduleType} onChangeText={setModuleType} placeholder="GENERAL"/><Field label="العنوان" value={moduleTitle} onChangeText={setModuleTitle} placeholder="عنوان الشكوى"/><Field label="التفاصيل" value={moduleDescription} onChangeText={setModuleDescription} placeholder="تفاصيل الشكوى" multiline/><Pressable onPress={()=>chooseGrievanceAttachment()} style={s.attachmentButton}><Ionicons name="attach-outline" size={21} color={C.primary}/><Text style={s.attachmentButtonText}>{grievanceAttachment?`المرفق: ${grievanceAttachment.fileName||"صورة"}`:"إرفاق مرفق"}</Text></Pressable>{grievanceAttachment?.uri&&<View style={s.attachmentPreview}><Text style={s.smallMuted}>تم اختيار المرفق وسيتم رفعه مع الطلب.</Text><Pressable onPress={()=>setGrievanceAttachment(null)}><Text style={s.changeType}>حذف المرفق</Text></Pressable></View>}<Pressable onPress={()=>setModuleAnonymous(v=>!v)} style={s.toggle}><Text style={s.label}>الشكوى المجهولة</Text><Text style={[s.toggleValue,{color:moduleAnonymous?C.success:C.muted}]}>{moduleAnonymous?"مفعلة":"غير مفعلة"}</Text></Pressable><Field label="الإجراء المطلوب" value={moduleExtra} onChangeText={setModuleExtra} placeholder="ما الإجراء الذي تطلبه؟" multiline/></>}
-          {activeModule==="suggestions"&&<><Text style={s.label}>التصنيف</Text><View style={s.chips}>{moduleLookups.map((x:any)=><Pressable key={String(x.id)} onPress={()=>setModuleCategory(String(x.id))} style={[s.chip,moduleCategory===String(x.id)&&s.chipActive]}><Text style={[s.chipText,moduleCategory===String(x.id)&&s.white]}>{String(pick(x,["category_name","category_code"],"تصنيف"))}</Text></Pressable>)}</View><Field label="العنوان" value={moduleTitle} onChangeText={setModuleTitle} placeholder="عنوان المقترح"/><Field label="التفاصيل" value={moduleDescription} onChangeText={setModuleDescription} placeholder="تفاصيل المقترح" multiline/><Field label="الفائدة المتوقعة" value={moduleExtra} onChangeText={setModuleExtra} placeholder="ما الفائدة المتوقعة؟" multiline/><Field label="الإجراء المطلوب" value={moduleActionRequested} onChangeText={setModuleActionRequested} placeholder="الإجراء المقترح للتنفيذ" multiline/><Text style={s.label}>الأولوية</Text><View style={s.chips}>{[["LOW","منخفضة"],["NORMAL","عادية"],["HIGH","عالية"],["URGENT","عاجلة"]].map(([v,l])=><Pressable key={v} onPress={()=>setModulePriority(v)} style={[s.chip,modulePriority===v&&s.chipActive]}><Text style={[s.chipText,modulePriority===v&&s.white]}>{l}</Text></Pressable>)}</View></>}
-          {activeModule==="services"&&<><Text style={s.label}>نوع التصريح / الخدمة</Text><View style={s.chips}>{moduleLookups.map((x:any)=><Pressable key={String(x.id)} onPress={()=>setModuleCategory(String(x.id))} style={[s.chip,moduleCategory===String(x.id)&&s.chipActive]}><Text style={[s.chipText,moduleCategory===String(x.id)&&s.white]}>{String(pick(x,["service_name","service_code"],"خدمة"))}</Text></Pressable>)}</View><Field label="العنوان" value={moduleTitle} onChangeText={setModuleTitle} placeholder="عنوان الطلب"/><Field label="التفاصيل" value={moduleDescription} onChangeText={setModuleDescription} placeholder="تفاصيل الطلب" multiline/><Text style={s.label}>الفرع</Text><View style={s.chips}>{[["NAQIL","النقيل"],["ADMINISTRATION","الإدارة"]].map(([v,l])=><Pressable key={v} onPress={()=>setModuleBranch(v)} style={[s.chip,moduleBranch===v&&s.chipActive]}><Text style={[s.chipText,moduleBranch===v&&s.white]}>{l}</Text></Pressable>)}</View><Text style={s.label}>الأولوية</Text><View style={s.chips}>{[["LOW","منخفضة"],["NORMAL","عادية"],["HIGH","عالية"],["URGENT","عاجلة"]].map(([v,l])=><Pressable key={v} onPress={()=>setModulePriority(v)} style={[s.chip,modulePriority===v&&s.chipActive]}><Text style={[s.chipText,modulePriority===v&&s.white]}>{l}</Text></Pressable>)}</View><Field label="التاريخ المطلوب" value={moduleRequiredDate} onChangeText={setModuleRequiredDate} placeholder="YYYY-MM-DD"/></>}
+          {activeModule==="grievances"&&grievanceEntryChoice&&<><Text style={s.label}>التصنيف</Text><View style={s.chips}>{moduleLookups.map((x:any)=><Pressable key={String(x.id)} onPress={()=>setModuleCategory(String(x.id))} style={[s.chip,moduleCategory===String(x.id)&&s.chipActive]}><Text style={[s.chipText,moduleCategory===String(x.id)&&s.white]}>{String(pick(x,["category_name","category_code"],"تصنيف"))}</Text></Pressable>)}</View><Field label="نوع الشكوى" value={moduleType} onChangeText={setModuleType} placeholder="GENERAL"/><Field label="العنوان" value={moduleTitle} onChangeText={setModuleTitle} placeholder="عنوان الشكوى"/><Field label="التفاصيل" value={moduleDescription} onChangeText={setModuleDescription} placeholder="تفاصيل الشكوى" multiline/><Text style={s.label}>الفرع</Text><View style={s.chips}>{[["NAQIL","النقيل"],["ADMINISTRATION","الإدارة"]].map(([v,l])=><Pressable key={v} onPress={()=>setModuleBranch(v)} style={[s.chip,moduleBranch===v&&s.chipActive]}><Text style={[s.chipText,moduleBranch===v&&s.white]}>{l}</Text></Pressable>)}</View><Pressable onPress={()=>chooseGrievanceAttachment()} style={s.attachmentButton}><Ionicons name="attach-outline" size={21} color={C.primary}/><Text style={s.attachmentButtonText}>{grievanceAttachment?`المرفق: ${grievanceAttachment.fileName||"صورة"}`:"إرفاق مرفق"}</Text></Pressable>{grievanceAttachment?.uri&&<View style={s.attachmentPreview}><Text style={s.smallMuted}>تم اختيار المرفق وسيتم رفعه مع الطلب.</Text><Pressable onPress={()=>setGrievanceAttachment(null)}><Text style={s.changeType}>حذف المرفق</Text></Pressable></View>}<Pressable onPress={()=>setModuleAnonymous(v=>!v)} style={s.toggle}><Text style={s.label}>الشكوى المجهولة</Text><Text style={[s.toggleValue,{color:moduleAnonymous?C.success:C.muted}]}>{moduleAnonymous?"مفعلة":"غير مفعلة"}</Text></Pressable><Field label="الإجراء المطلوب" value={moduleExtra} onChangeText={setModuleExtra} placeholder="ما الإجراء الذي تطلبه؟" multiline/></>}
+          {activeModule==="suggestions"&&<><Text style={s.label}>التصنيف</Text><View style={s.chips}>{moduleLookups.map((x:any)=><Pressable key={String(x.id)} onPress={()=>setModuleCategory(String(x.id))} style={[s.chip,moduleCategory===String(x.id)&&s.chipActive]}><Text style={[s.chipText,moduleCategory===String(x.id)&&s.white]}>{String(pick(x,["category_name","category_code"],"تصنيف"))}</Text></Pressable>)}</View><Field label="العنوان" value={moduleTitle} onChangeText={setModuleTitle} placeholder="عنوان المقترح"/><Field label="التفاصيل" value={moduleDescription} onChangeText={setModuleDescription} placeholder="تفاصيل المقترح" multiline/><Field label="الفائدة المتوقعة" value={moduleExtra} onChangeText={setModuleExtra} placeholder="ما الفائدة المتوقعة؟" multiline/><Field label="الإجراء المطلوب" value={moduleActionRequested} onChangeText={setModuleActionRequested} placeholder="الإجراء المقترح للتنفيذ" multiline/><Text style={s.label}>الفرع</Text><View style={s.chips}>{[["NAQIL","النقيل"],["ADMINISTRATION","الإدارة"]].map(([v,l])=><Pressable key={v} onPress={()=>setModuleBranch(v)} style={[s.chip,moduleBranch===v&&s.chipActive]}><Text style={[s.chipText,moduleBranch===v&&s.white]}>{l}</Text></Pressable>)}</View></>}
+          {activeModule==="services"&&<><Text style={s.label}>نوع التصريح / الخدمة</Text><View style={s.chips}>{moduleLookups.map((x:any)=><Pressable key={String(x.id)} onPress={()=>setModuleCategory(String(x.id))} style={[s.chip,moduleCategory===String(x.id)&&s.chipActive]}><Text style={[s.chipText,moduleCategory===String(x.id)&&s.white]}>{String(pick(x,["service_name","service_code"],"خدمة"))}</Text></Pressable>)}</View><Field label="العنوان" value={moduleTitle} onChangeText={setModuleTitle} placeholder="عنوان الطلب"/><Field label="التفاصيل" value={moduleDescription} onChangeText={setModuleDescription} placeholder="تفاصيل الطلب" multiline/><Text style={s.label}>الفرع</Text><View style={s.chips}>{[["NAQIL","النقيل"],["ADMINISTRATION","الإدارة"]].map(([v,l])=><Pressable key={v} onPress={()=>setModuleBranch(v)} style={[s.chip,moduleBranch===v&&s.chipActive]}><Text style={[s.chipText,moduleBranch===v&&s.white]}>{l}</Text></Pressable>)}</View><Field label="التاريخ المطلوب" value={moduleRequiredDate} onChangeText={setModuleRequiredDate} placeholder="YYYY-MM-DD"/></>}
           <Btn title={activeModule==="grievances"?(grievanceEntryChoice==="APPEAL"?"إرسال التظلم":"إرسال الشكوى"):"إرسال الطلب"} disabled={busy|| (activeModule==="grievances"&&!grievanceEntryChoice)} onPress={saveModuleRecord}/><Btn title="إلغاء" secondary onPress={resetModuleForm}/>
         </View>}
 

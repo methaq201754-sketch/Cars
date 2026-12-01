@@ -46,7 +46,9 @@ const formatDateRange = (p:Period|null) => {
   if(!p) return "الفترة غير محددة";
   const a = formatDateOnly(p.start_at), b = formatDateOnly(p.end_at);
   if(a==="—" && b==="—") return "الفترة غير محددة";
-  return `${a} → ${b}`;
+  if(a!=="—" && b==="—") return `من ${a}`;
+  if(a==="—" && b!=="—") return `إلى ${b}`;
+  return `${a} إلى ${b}`;
 };
 const dateInputToIso = (value:string, endOfDay=false) => {
   const m = String(value||"").trim().match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})$/);
@@ -437,6 +439,12 @@ export default function App() {
       });
       if(error) throw error;
       const list=await loadCatalog();
+      const updatedSurvey=list.find(x=>x.id===adminSurveyId);
+      if(updatedSurvey?.period){
+        setPeriodStart(updatedSurvey.period.start_at?formatDateOnly(updatedSurvey.period.start_at):"");
+        setPeriodEnd(updatedSurvey.period.end_at?formatDateOnly(updatedSurvey.period.end_at):"");
+        setPeriodEnabled(!!updatedSurvey.period.is_enabled);
+      }
       Alert.alert("تم الحفظ","تم تحديث فترة الاستبيان.");
       await loadAdmin(adminSurveyId,employee.employee_number);
     }catch(e:any){Alert.alert("تعذر تحديث الفترة",errText(e));}
@@ -760,13 +768,23 @@ export default function App() {
   const requestHubStatusLabel=(v:any)=>{
     const s=String(v||"").toUpperCase();
     const map:any={
-      PENDING:"قيد المراجعة",OPENED:"قيد المراجعة",SUBMITTED:"قيد المراجعة",
-      UNDER_REVIEW:"قيد المراجعة",MANAGER_APPROVED:"تم اعتماد المدير",
-      SERVICES_PENDING:"قيد مراجعة الخدمات",REVIEW_PENDING:"قيد المراجعة النهائية",
+      PENDING:"تحت المراجعة",OPENED:"تحت المراجعة",SUBMITTED:"تحت المراجعة",
+      UNDER_REVIEW:"تحت المراجعة",MANAGER_APPROVED:"تم اعتماد المدير",
+      SERVICES_PENDING:"تحت مراجعة الخدمات",REVIEW_PENDING:"تحت المراجعة النهائية",
       APPROVED:"مقبولة",COMPLETED:"مقبولة",CLOSED:"مغلقة",IMPLEMENTED:"منفذة",
       REJECTED:"مرفوضة",RETURNED:"معادة",CANCELLED:"ملغاة",IN_PROGRESS:"قيد التنفيذ"
     };
     return map[s]||String(v||"—");
+  };
+  const buildApprovalRouteSummary=(r:any)=>{
+    const rawPath=String(pick(r,["workflow_path","approval_path"],"")).trim();
+    if(rawPath) return rawPath;
+    const s=String(r._status||r.status||"").toUpperCase();
+    const stage=String(r.current_stage||r.stage||"").toUpperCase();
+    const mgrStatus=/REJECTED/.test(s) && /MANAGER|DIRECT/.test(stage) ? "مرفوضة" : /MANAGER_APPROVED|SERVICES|REVIEW|APPROVED|COMPLETED|CLOSED|IMPLEMENTED/.test(s) ? "تمت الموافقة" : "تحت المراجعة";
+    const srvStatus=/REJECTED/.test(s) && /SERVICES/.test(stage) ? "مرفوضة" : /REVIEW|APPROVED|COMPLETED|CLOSED|IMPLEMENTED/.test(s) ? "تمت الموافقة" : /SERVICES/.test(stage) ? "تحت المراجعة" : "في الانتظار";
+    const revStatus=/REJECTED/.test(s) && /REVIEW|AUDIT/.test(stage) ? "مرفوضة" : /APPROVED|COMPLETED|CLOSED|IMPLEMENTED/.test(s) ? "تمت الموافقة" : /REVIEW|AUDIT/.test(stage) ? "تحت المراجعة" : "في الانتظار";
+    return `المدير المباشر: ${mgrStatus}  •  الخدمات الإدارية: ${srvStatus}  •  المراجعة: ${revStatus}`;
   };
   const requestHubFiltered=useMemo(()=>{
     return requestHubRows.filter(r=>{
@@ -791,7 +809,7 @@ export default function App() {
   useEffect(()=>{if(employee)loadPendingCounts();},[employee,systemAdmin,permissions]);
 
   const moduleConfig:any={
-    assets:{title:"الأصول والعهد",table:"assets",lookup:"asset_categories",view:"ASSETS_VIEW",access:["ASSETS_VIEW","ASSETS_CREATE","ASSETS_UPDATE","ASSETS_ASSIGN","ASSETS_MAINTAIN","ASSETS_MOVE","ASSETS_DISPOSE"],create:"ASSETS_CREATE",label:"الأصل",name:"asset_name"},
+    assets:{title:"العهد والأصول",table:"assets",lookup:"asset_categories",view:"ASSETS_VIEW",access:["ASSETS_VIEW","ASSETS_CREATE","ASSETS_UPDATE","ASSETS_ASSIGN","ASSETS_MAINTAIN","ASSETS_MOVE","ASSETS_DISPOSE"],create:"ASSETS_CREATE",label:"الأصل",name:"asset_name"},
     grievances:{title:"الشكاوى والتظلمات",table:"grievances",lookup:"grievance_categories",view:"GRIEVANCES_VIEW",access:["GRIEVANCES_VIEW","GRIEVANCES_CREATE","GRIEVANCES_MANAGE","GRIEVANCES_INVESTIGATE","GRIEVANCES_DECIDE"],create:"GRIEVANCES_CREATE",label:"الشكوى",name:"subject"},
     suggestions:{title:"المقترحات",table:"suggestions",lookup:"suggestion_categories",view:"IDEAS_VIEW",access:["IDEAS_VIEW","IDEAS_CREATE","IDEAS_REVIEW","IDEAS_IMPLEMENT"],create:"IDEAS_CREATE",label:"المقترح",name:"title"},
     services:{title:"الخدمات الإدارية",table:"admin_service_requests",lookup:"admin_service_types",view:"SERVICES_VIEW",access:["SERVICES_VIEW","SERVICES_CREATE","SERVICES_MANAGE"],create:"SERVICES_CREATE",label:"الطلب",name:"title"}
@@ -1112,10 +1130,12 @@ setGrievanceAttachment(null);setModuleBranch("ADMINISTRATION");setModuleRequired
     </ScrollView>}
 
     {screen==="dashboard" && <ScrollView contentContainerStyle={[s.container,{paddingBottom:105}]}>
+      <View style={s.homeTopBar}>
+        <Text style={s.homeTopTitle}>الرئيسية</Text>
+      </View>
       <View style={s.homeHeader}>
         <Text style={s.homeGreeting}>{new Date().getHours()<12?"صباح الخير":"مساء الخير"}</Text>
         <Text style={s.homeUserName}>{employee?.employee_name||"—"}</Text>
-        <Text style={s.homeTitle}>الرئيسية</Text>
       </View>
 
       <View style={s.homeList}>
@@ -1134,12 +1154,14 @@ setGrievanceAttachment(null);setModuleBranch("ADMINISTRATION");setModuleRequired
           <MainSectionCard icon="git-branch-outline" title="إدارة ومراجعة طلبات الموظفين" badge={employeeRequests.manager.length+employeeRequests.services.length+employeeRequests.review.length} text="طلبات الموظفين المحالة إلى حسابك حسب مرحلة الاعتماد." onPress={async()=>{setBusy(true);try{await loadEmployeeRequests();setScreen("employeeRequests");}finally{setBusy(false);}}}/>
         </View>}
 
-      {(systemAdmin||permissions.EMPLOYEES_VIEW||permissions.REPORTS_VIEW)&&<View style={s.card}><Text style={s.title}>أدوات الإدارة</Text>
-        {(systemAdmin||permissions.EMPLOYEES_VIEW)&&<Btn title="إدارة الموظفين" secondary onPress={openEmployeeManagement}/>}
-        {(systemAdmin||permissions.REPORTS_VIEW)&&<Btn title="التقارير والمؤشرات" secondary onPress={()=>openModule("reports")}/>}
-        {systemAdmin&&<Btn title="مسارات الموافقات" secondary onPress={openWorkflowManagement}/>}
+      {(systemAdmin||permissions.EMPLOYEES_VIEW||permissions.REPORTS_VIEW)&&<View style={s.homeList}>
+        {(systemAdmin||permissions.EMPLOYEES_VIEW)&&<MainSectionCard icon="people-outline" title="إدارة الموظفين" text="عرض وبحث وتحديث بيانات الموظفين." onPress={openEmployeeManagement}/>}
+        {(systemAdmin||permissions.REPORTS_VIEW)&&<MainSectionCard icon="analytics-outline" title="التقارير والمؤشرات" text="متابعة المؤشرات والتقارير الإحصائية." onPress={()=>openModule("reports")}/>}
+        {systemAdmin&&<MainSectionCard icon="git-network-outline" title="مسارات الموافقات" text="إعداد المدير المباشر ومسؤولي المراحل حسب الفرع." onPress={openWorkflowManagement}/>}
       </View>}
-      <Btn title="تسجيل الخروج" secondary onPress={logout}/>
+      <View style={s.homeList}>
+        <MainSectionCard icon="log-out-outline" title="تسجيل الخروج" text="إنهاء الجلسة الحالية والعودة لشاشة الدخول." onPress={logout}/>
+      </View>
     </ScrollView>}
 
     {screen==="surveyHub" && <ScrollView contentContainerStyle={[s.container,{paddingBottom:105}]}>
@@ -1186,14 +1208,14 @@ setGrievanceAttachment(null);setModuleBranch("ADMINISTRATION");setModuleRequired
 
     {screen==="admin" && <ScrollView contentContainerStyle={[s.container,{paddingBottom:105}]}>
       <View style={s.hero}><Text style={s.heroTitle}>لوحة إدارة الاستبيانات</Text><Text style={s.heroSub}>{employee?.employee_name} — مدير النظام</Text></View>
-      <View style={s.card}><Text style={s.title}>اختيار الاستبيان</Text><View style={s.chips}>{catalog.map(sv=><Pressable key={sv.id} onPress={()=>{setAdminSurveyId(sv.id);setPeriodStart(sv.period?.start_at||"");setPeriodEnd(sv.period?.end_at||"");setPeriodEnabled(!!sv.period?.is_enabled);loadAdmin(sv.id);}} style={[s.chip,adminSurveyId===sv.id&&s.chipActive]}><Text style={[s.chipText,adminSurveyId===sv.id&&s.white]}>{sv.survey_name}</Text></Pressable>)}</View>
+      <View style={s.card}><Text style={s.title}>اختيار الاستبيان</Text><View style={s.chips}>{catalog.map(sv=><Pressable key={sv.id} onPress={()=>{setAdminSurveyId(sv.id);setPeriodStart(sv.period?.start_at?formatDateOnly(sv.period.start_at):"");setPeriodEnd(sv.period?.end_at?formatDateOnly(sv.period.end_at):"");setPeriodEnabled(!!sv.period?.is_enabled);loadAdmin(sv.id);}} style={[s.chip,adminSurveyId===sv.id&&s.chipActive]}><Text style={[s.chipText,adminSurveyId===sv.id&&s.white]}>{sv.survey_name}</Text></Pressable>)}</View>
         <Text style={s.sectionTitle}>مؤشرات المشاركة</Text><View style={s.metrics}><Metric title="عدد المشاركات" value={String(adminStats.count)}/><Metric title="المتوسط العام" value={`${adminStats.overall.toFixed(2)} / 5`}/></View>
         <Text style={s.sectionTitle}>الرسم البياني لمتوسطات المجالات</Text>
         {adminSurveyId===3 ? <><AverageBar title="الولاء الوظيفي" value={adminStats.d1}/><AverageBar title="المتوسط العام" value={adminStats.overall}/></> : <><AverageBar title="المجال الأول" value={adminStats.d1}/><AverageBar title="المجال الثاني" value={adminStats.d2}/><AverageBar title="المجال الثالث" value={adminStats.d3}/><AverageBar title="المتوسط العام" value={adminStats.overall}/></>}
         <Text style={s.sub}>قراءة المؤشر: 4.50–5 ممتاز، 3.50–أقل من 4.50 جيد جداً، 2.50–أقل من 3.50 جيد، 1.50–أقل من 2.50 مقبول، وأقل من 1.50 ضعيف.</Text>
         <Btn title={busy?"جاري التحديث...":"تحديث النتائج"} secondary disabled={busy} onPress={()=>loadAdmin(adminSurveyId)}/>
       </View>
-      <View style={s.card}><Text style={s.title}>إدارة فترة الاستبيان</Text><Text style={s.sub}>التواريخ بصيغة ISO 8601، مثال: 2026-11-07T08:00:00+03:00. اترك الحقل فارغاً لعدم وضع حد زمني.</Text>
+      <View style={s.card}><Text style={s.title}>إدارة فترة الاستبيان</Text><Text style={s.sub}>اكتب التاريخ بصيغة يوم/شهر/سنة، مثال: 1/1/2026 إلى 1/5/2026. اترك الحقل فارغاً لعدم وضع حد زمني.</Text>
         <Field label="بداية الاستبيان" value={periodStart} onChangeText={setPeriodStart} placeholder="1/1/2026"/>
         <Field label="نهاية الاستبيان" value={periodEnd} onChangeText={setPeriodEnd} placeholder="1/5/2026"/>
         <Pressable onPress={()=>setPeriodEnabled(v=>!v)} style={s.toggle}><Text style={s.label}>تفعيل استقبال المشاركات</Text><Text style={[s.toggleValue,periodEnabled&&{color:C.success}]}>{periodEnabled?"مفعّل":"مغلق"}  ◉</Text></Pressable>
@@ -1244,14 +1266,14 @@ setGrievanceAttachment(null);setModuleBranch("ADMINISTRATION");setModuleRequired
           <Btn title="حفظ تعديلات الموظف" disabled={busy} onPress={saveEmployeeRecord}/>
         </> : <Text style={s.sub}>حسابك يملك صلاحية العرض فقط، ولا يملك صلاحية تعديل بيانات الموظفين.</Text>}
       </View>}
-      <Btn title="العودة إلى خدمات النظام" secondary onPress={()=>setScreen("dashboard")}/>
+      <Btn title="العودة إلى الرئيسية" secondary onPress={()=>setScreen("dashboard")}/>
     </ScrollView>}
 
-    {screen==="module" && <ScrollView contentContainerStyle={s.container}>
+    {screen==="module" && <ScrollView contentContainerStyle={[s.container,{paddingBottom:105}]}>
       {activeModule!=="reports"&&<View style={s.screenTopBar}><Pressable onPress={()=>{setScreen("dashboard");setModuleSelected(null);}} style={s.backCircle}><Ionicons name="arrow-forward" size={25} color={C.text}/></Pressable><Text style={s.screenTopTitle}>{moduleConfig[activeModule].title}</Text><View style={{width:42}} /></View>}
       {activeModule!=="reports"&&<View style={s.moduleTabs}>
         <Pressable onPress={()=>{resetModuleForm();setGrievanceEntryChoice(activeModule==="grievances"?"GRIEVANCE":null);setModuleShowForm(true);}} style={[s.moduleTab,moduleShowForm&&s.moduleTabActive]}>
-          <Text style={[s.moduleTabText,moduleShowForm&&s.moduleTabTextActive]}>{activeModule==="grievances"?"تقديم شكوى / تظلم":activeModule==="suggestions"?"تقديم مقترح":activeModule==="services"?"طلب تصريح / خدمة":"طلب عهدة / إجراء"}</Text>
+          <Text style={[s.moduleTabText,moduleShowForm&&s.moduleTabTextActive]}>{activeModule==="grievances"?"طلب شكوى / تظلم":activeModule==="suggestions"?"طلب مقترح":activeModule==="services"?"طلب خدمة":"طلب عهدة"}</Text>
         </Pressable>
         <Pressable onPress={()=>{setModuleShowForm(false);setGrievanceEntryChoice(null);}} style={[s.moduleTab,!moduleShowForm&&s.moduleTabActive]}>
           <Text style={[s.moduleTabText,!moduleShowForm&&s.moduleTabTextActive]}>التقارير</Text>
@@ -1261,105 +1283,34 @@ setGrievanceAttachment(null);setModuleBranch("ADMINISTRATION");setModuleRequired
 
       {activeModule==="reports" ? <>
         {(Object.entries(reportRows) as [string,any[]][]).map(([view,rows])=><View key={view} style={s.card}><Text style={s.title}>{({v_hr_dashboard_summary:"ملخص لوحة الموارد البشرية",v_hr_pending_approval_dashboard:"الموافقات المعلقة",v_admin_service_kpi:"مؤشرات الخدمات الإدارية",v_suggestions_kpi:"مؤشرات المقترحات",v_grievances_kpi:"مؤشرات الشكاوى",v_grievance_investigation_kpi:"مؤشرات التحقيقات",v_admin_service_status:"حالات طلبات الخدمات",v_suggestions_status:"حالات المقترحات",v_grievances_status:"حالات الشكاوى"} as any)[view]||view}</Text>{rows.length?rows.slice(0,30).map((r:any,i:number)=><View key={i} style={s.responseCard}><Text style={s.answerText}>{Object.entries(r).map(([k,v])=>`${k}: ${v??"—"}`).join(" | ")}</Text></View>):<Text style={s.empty}>لا توجد بيانات متاحة.</Text>}</View>)}
-      </> : activeModule==="grievances" ? <>
-        {/* واجهة الشكاوى والتظلمات — تصميم مستوحى من تطبيق طلب الإجازة المرجعي */}
-        {!moduleShowForm&&<>
-          <View style={s.grievanceDashboard}>
-            <Pressable onPress={()=>{resetModuleForm();setGrievanceEntryChoice(null);setModuleShowForm(true);}} style={s.grievanceMainCard}>
-              <View style={s.grievanceMainIcon}><Ionicons name="document-text-outline" size={30} color={C.primary}/></View>
-              <Text style={s.grievanceMainTitle}>تقدم شكوى / تظلم</Text>
-              <Text style={s.grievanceMainText}>تقديم طلب جديد ومتابعة مساره حتى صدور القرار.</Text>
-              {(systemAdmin||permissions.GRIEVANCES_CREATE)&&<View style={s.grievanceAction}><Text style={s.grievanceActionText}>تقديم شكوى / تظلم</Text><Ionicons name="chevron-back" size={18} color="#fff"/></View>}
-            </Pressable>
-            <View style={[s.grievanceMainCard,s.grievanceReportCard]}>
-              <View style={s.grievanceMainIcon}><Ionicons name="bar-chart-outline" size={30} color={C.primary}/></View>
-              <Text style={s.grievanceMainTitle}>التقارير</Text>
-              <Text style={s.grievanceMainText}>حالة الشكاوى والتظلمات والمسار الذي مرت به كل معاملة.</Text>
-              <View style={s.reportCount}><Text style={s.reportCountNumber}>{filteredModuleRows.length}</Text><Text style={s.reportCountLabel}>سجل</Text></View>
-            </View>
-          </View>
-
-          <View style={s.card}>
-            <View style={s.sectionHeaderRow}><Text style={s.sectionTitle}>حالة الشكاوى والتظلمات</Text><View style={s.sectionHeaderLine}/></View>
-            {filteredModuleRows.filter((r:any)=>moduleTab==="manage" || systemAdmin || permissions.GRIEVANCES_MANAGE || permissions.GRIEVANCES_VIEW && String(pick(r,["requester_employee_number","employee_number","complainant_employee_number","requester_user_id","submitted_by","created_by"],""))===String(employee?.employee_number||(employee as any)?.user_id||"") || String(r.current_holder_employee_id||"")===String((employee as any)?.id||"")).map((r:any,i:number)=>{
-              const current=String(pick(r,["current_stage","status"],"—"));
-              const type=String(pick(r,["grievance_type","type"],"GRIEVANCE")).toUpperCase();
-              const route=String(pick(r,["workflow_path","approval_path"],"الموظف → المدير المباشر → الخدمات الإدارية → المراجعة"));
-              const status=String(pick(r,["status"],"—"));
-              return <Pressable key={String(r.id||i)} onPress={()=>selectModuleRow(r)} style={[s.grievanceReportItem,moduleSelected?.id===r.id&&s.grievanceReportItemActive]}>
-                <View style={s.reportTopRow}>
-                  <View style={[s.statusPill,{backgroundColor:/رفض|مرفوض/i.test(status)?"#FDECEC":/اعتماد|موافق|مغلق/i.test(status)?"#EAF7EF":"#FFF5EF"}]}>
-                    <Text style={[s.statusPillText,{color:/رفض|مرفوض/i.test(status)?C.primary:/اعتماد|موافق|مغلق/i.test(status)?C.success:C.primary}]}>{status}</Text>
-                  </View>
-                  <View style={s.reportTitleBlock}>
-                    <Text style={s.reportItemTitle}>{String(pick(r,["subject","grievance_number","id"],"شكوى / تظلم"))}</Text>
-                    <Text style={s.smallMuted}>{type==="APPEAL"?"تظلم":"شكوى"}  •  رقم المعاملة: {String(pick(r,["grievance_number","case_number","id"],"—"))}</Text>
-                  </View>
-                </View>
-                <View style={s.routeBox}>
-                  <Text style={s.routeLabel}>المسار</Text>
-                  <Text style={s.routeText}>{route}</Text>
-                </View>
-                <View style={s.reportBottomRow}>
-                  <Text style={s.smallMuted}>المرحلة الحالية: {current}</Text>
-                  <Ionicons name="chevron-back" size={18} color={C.primary}/>
-                </View>
-              </Pressable>;
-            })}
-            {!filteredModuleRows.length&&<View style={s.emptyPanel}><Ionicons name="documents-outline" size={42} color="#B7BEC7"/><Text style={s.empty}>لا توجد شكاوى أو تظلمات مسجلة.</Text></View>}
-          </View>
-        </>}
-
-        {moduleShowForm&&<View style={s.card}>
-          <View style={s.formHeading}><View style={s.formHeadingIcon}><Ionicons name="document-text-outline" size={27} color={C.primary}/></View><View style={{flex:1}}><Text style={s.title}>تقديم شكوى / تظلم</Text><Text style={s.sub}>اختر نوع المعاملة ثم أدخل بياناتها.</Text></View></View>
-          {!grievanceEntryChoice&&<>
-            <View style={s.choiceLargeRow}>
-              <Pressable style={s.choiceLarge} onPress={()=>{setGrievanceEntryChoice("GRIEVANCE");setModuleType("GENERAL");}}>
-                <View style={s.choiceIcon}><Ionicons name="alert-circle-outline" size={28} color={C.primary}/></View>
-                <Text style={s.choiceLargeTitle}>تقديم شكوى</Text>
-                <Text style={s.choiceLargeText}>شكوى تتعلق بواقعة أو إجراء أو تصرف.</Text>
-              </Pressable>
-              <Pressable style={s.choiceLarge} onPress={()=>{setGrievanceEntryChoice("APPEAL");setModuleType("APPEAL");}}>
-                <View style={s.choiceIcon}><Ionicons name="return-down-forward-outline" size={28} color={C.primary}/></View>
-                <Text style={s.choiceLargeTitle}>تقديم تظلم</Text>
-                <Text style={s.choiceLargeText}>التظلم من قرار أو إجراء أو نتيجة.</Text>
-              </Pressable>
-            </View>
-          </>}
-          {activeModule==="grievances"&&grievanceEntryChoice&&<>
-            <View style={s.selectedTypeBanner}><Ionicons name={grievanceEntryChoice==="APPEAL"?"return-down-forward-outline":"alert-circle-outline"} size={23} color={C.primary}/><Text style={s.selectedTypeText}>{grievanceEntryChoice==="APPEAL"?"نوع المعاملة: تظلم":"نوع المعاملة: شكوى"}</Text><Pressable onPress={()=>setGrievanceEntryChoice(null)}><Text style={s.changeType}>تغيير</Text></Pressable></View>
-            <Text style={s.label}>التصنيف</Text><View style={s.chips}>{moduleLookups.map((x:any)=><Pressable key={String(x.id)} onPress={()=>setModuleCategory(String(x.id))} style={[s.chip,moduleCategory===String(x.id)&&s.chipActive]}><Text style={[s.chipText,moduleCategory===String(x.id)&&s.white]}>{String(pick(x,["category_name","category_code"],"تصنيف"))}</Text></Pressable>)}</View>
-            <Field label="العنوان" value={moduleTitle} onChangeText={setModuleTitle} placeholder={grievanceEntryChoice==="APPEAL"?"عنوان التظلم":"عنوان الشكوى"}/>
-            <Field label="التفاصيل" value={moduleDescription} onChangeText={setModuleDescription} placeholder={grievanceEntryChoice==="APPEAL"?"وضح القرار أو الإجراء محل التظلم":"اكتب تفاصيل الشكوى"} multiline/>
-            <Pressable onPress={()=>chooseGrievanceAttachment()} style={s.attachmentButton}><Ionicons name="attach-outline" size={21} color={C.primary}/><Text style={s.attachmentButtonText}>{grievanceAttachment?`المرفق: ${grievanceAttachment.fileName||"صورة"}`:"إرفاق مرفق"}</Text></Pressable>
-            {grievanceAttachment?.uri&&<View style={s.attachmentPreview}><Text style={s.smallMuted}>تم اختيار المرفق وسيتم رفعه مع الطلب.</Text><Pressable onPress={()=>setGrievanceAttachment(null)}><Text style={s.changeType}>حذف المرفق</Text></Pressable></View>}
-            <Pressable onPress={()=>setModuleAnonymous(v=>!v)} style={s.toggle}><Text style={s.label}>الشكوى المجهولة</Text><Text style={[s.toggleValue,{color:moduleAnonymous?C.success:C.muted}]}>{moduleAnonymous?"مفعلة":"غير مفعلة"}</Text></Pressable>
-            <Field label="الإجراء المطلوب" value={moduleExtra} onChangeText={setModuleExtra} placeholder="ما الإجراء الذي تطلبه؟" multiline/>
-            <Btn title={grievanceEntryChoice==="APPEAL"?"إرسال التظلم":"إرسال الشكوى"} disabled={busy} onPress={saveModuleRecord}/>
-          </>}
-          <Btn title="إلغاء" secondary onPress={resetModuleForm}/>
-        </View>}
-
-        {moduleSelected&&<View style={s.card}><Text style={s.title}>تفاصيل السجل</Text>
-          <View style={s.metrics}><Metric title="الحالة" value={String(pick(moduleSelected,["status"],"—"))}/><Metric title="المرحلة الحالية" value={String(pick(moduleSelected,["current_stage"],"—"))}/></View>
-          <Text style={s.sectionTitle}>مسار المعاملة</Text><Text style={s.body}>{String(pick(moduleSelected,["workflow_path","approval_path"],"الموظف → المدير المباشر → الخدمات الإدارية → المراجعة"))}</Text>
-          <Text style={s.sectionTitle}>تفاصيل الطلب</Text>
-          {Object.entries(moduleSelected).filter(([k])=>!["workflow_path","approval_path"].includes(k)).map(([k,v])=><View key={k} style={s.answerLine}><Text style={s.answerText}>{k}: {String(v??"—")}</Text></View>)}
-          <Text style={s.sectionTitle}>التحقيقات المرتبطة</Text><Field label="نطاق التحقيق / ملاحظات" value={moduleNotes} onChangeText={setModuleNotes} placeholder="تفاصيل نطاق التحقيق"/><Btn title="إنشاء تحقيق" onPress={()=>runModuleAction("new_investigation")}/>{moduleRelatedRows.map((inv:any)=><View key={String(inv.id)} style={s.responseCard}><Text style={s.responseTitle}>{inv.investigation_number||"تحقيق"} — {inv.investigation_status}</Text><Text style={s.answerText}>{inv.investigation_title||""}</Text></View>)}
-          <Field label="نتائج التحقيق" value={investigationFindings} onChangeText={setInvestigationFindings} placeholder="النتائج" multiline/><Field label="التوصيات" value={investigationRecommendations} onChangeText={setInvestigationRecommendations} placeholder="التوصيات" multiline/><Field label="الخلاصة" value={investigationConclusion} onChangeText={setInvestigationConclusion} placeholder="الخلاصة" multiline/><Btn title="بدء التحقيق" secondary onPress={()=>runModuleAction("start_investigation")}/><Btn title="إكمال التحقيق" secondary onPress={()=>runModuleAction("complete_investigation")}/>
-        </View>}
       </> : <>
-        {!moduleShowForm&&<View style={s.card}><Text style={s.title}>{activeModule==="assets"?"تقارير العهد والأصول":activeModule==="suggestions"?"تقارير المقترحات":"تقارير الخدمات الإدارية"}</Text>
-          <Text style={s.sub}>تعرض هذه الشاشة حالة الطلب ومسار الاعتمادات كما في شاشة التقرير المرجعية.</Text>
-          <Field label="البحث" value={moduleSearch} onChangeText={setModuleSearch} placeholder="الاسم أو الرقم أو الحالة"/><Text style={s.smallMuted}>السجلات: {filteredModuleRows.length}</Text>
-          {filteredModuleRows.filter((r:any)=>moduleTab==="manage" || String(pick(r,["requester_employee_number","employee_number","complainant_employee_number","requester_user_id","submitted_by","created_by"],""))===String(employee?.employee_number||(employee as any)?.user_id||"") || String(r.current_holder_employee_id||"")===String((employee as any)?.id||"")).map((r:any,i:number)=><Pressable key={String(r.id||i)} onPress={()=>selectModuleRow(r)} style={[s.responseCard,moduleSelected?.id===r.id&&{borderColor:C.primary,backgroundColor:C.pale}]}>
-            <Text style={s.responseTitle}>{String(pick(r,[activeModule==="assets"?"asset_name":activeModule==="grievances"?"subject":activeModule==="suggestions"?"title":"title","request_number","grievance_number","suggestion_number","asset_code","id"],"سجل"))}</Text>
-            <Text style={s.smallMuted}>{activeModule==="services"?`${String(pick(r,["request_number"],"بدون رقم"))} | ${requestHubStatusLabel(pick(r,["status","request_status"],"—"))} | ${String(pick(r,["current_stage"],"—"))}`:`${requestHubStatusLabel(pick(r,["status","asset_status","assignment_status","condition_status"],"—"))} | ${formatDateOnly(pick(r,["created_at","submission_date","assigned_at"],null))}`}</Text>
-            <View style={s.routeBox}><Text style={s.routeLabel}>مسار الاعتمادات</Text><Text style={s.routeText}>{String(pick(r,["workflow_path","approval_path"],"الموظف → المدير المباشر → الخدمات الإدارية → المراجعة"))}</Text></View>
-            <Text style={s.answerText}>{String(pick(r,["description","subject","title","notes"],""))}</Text>
-          </Pressable>)}
+        {!moduleShowForm&&<View style={s.card}>
+          <View style={s.sectionHeaderRow}><Text style={s.sectionTitle}>{activeModule==="grievances"?"تقرير الشكاوى والتظلمات":activeModule==="suggestions"?"تقرير المقترحات":activeModule==="services"?"تقرير الخدمات الإدارية":"تقرير العهد والأصول"}</Text><Text style={s.smallMuted}>{filteredModuleRows.length} سجل</Text></View>
+          <Text style={s.sub}>حالة الطلب ومسار الاعتمادات لكل معاملة.</Text>
+          <Field label="البحث" value={moduleSearch} onChangeText={setModuleSearch} placeholder="الاسم أو الرقم أو الحالة"/>
+          {filteredModuleRows.filter((r:any)=>moduleTab==="manage" || systemAdmin || String(pick(r,["requester_employee_number","employee_number","complainant_employee_number","requester_user_id","submitted_by","created_by"],""))===String(employee?.employee_number||(employee as any)?.user_id||"") || String(r.current_holder_employee_id||"")===String((employee as any)?.id||"")).map((r:any,i:number)=>{
+            const status=String(pick(r,["status","asset_status","assignment_status","condition_status"],"—"));
+            const currentStage=String(pick(r,["current_stage","stage"],"—"));
+            const routeSummary=buildApprovalRouteSummary(r);
+            return <Pressable key={String(r.id||i)} onPress={()=>selectModuleRow(r)} style={[s.grievanceReportItem,moduleSelected?.id===r.id&&s.grievanceReportItemActive]}>
+              <View style={s.reportTopRow}>
+                <View style={[s.statusPill,{backgroundColor:/REJECTED|رفض|مرفوض/i.test(status)?"#FDECEC":/APPROVED|COMPLETED|CLOSED|IMPLEMENTED|اعتماد|موافق|مغلق/i.test(status)?"#EAF7EF":"#FFF5EF"}]}>
+                  <Text style={[s.statusPillText,{color:/REJECTED|رفض|مرفوض/i.test(status)?C.primary:/APPROVED|COMPLETED|CLOSED|IMPLEMENTED|اعتماد|موافق|مغلق/i.test(status)?C.success:C.primary}]}>{requestHubStatusLabel(status)}</Text>
+                </View>
+                <View style={s.reportTitleBlock}>
+                  <Text style={s.reportItemTitle}>{String(pick(r,[activeModule==="assets"?"asset_name":activeModule==="grievances"?"subject":activeModule==="suggestions"?"title":"title","request_number","grievance_number","suggestion_number","asset_code","id"],"سجل"))}</Text>
+                  <Text style={s.smallMuted}>{activeModule==="services"?`${String(pick(r,["request_number"],"بدون رقم"))} | المرحلة: ${currentStage}`:`${formatDateOnly(pick(r,["created_at","submission_date","assigned_at"],null))} | المرحلة: ${currentStage}`}</Text>
+                </View>
+              </View>
+              <View style={s.routeBox}>
+                <Text style={s.routeLabel}>مسار الاعتمادات</Text>
+                <Text style={s.routeText}>{routeSummary}</Text>
+              </View>
+              <Text style={s.answerText}>{String(pick(r,["description","subject","title","notes"],""))}</Text>
+            </Pressable>;
+          })}
           {!filteredModuleRows.length&&<Text style={s.empty}>{activeModule==="assets"&&!systemAdmin?"لا توجد عهد حالية مرتبطة بحسابك.":"لا توجد سجلات مطابقة."}</Text>}
-          {(systemAdmin||permissions[moduleConfig[activeModule].create])&&activeModule!=="assets"&&<Btn title={`تقديم ${moduleConfig[activeModule].label}`} onPress={()=>{resetModuleForm();setModuleShowForm(true);}}/>}
+          {(systemAdmin||permissions[moduleConfig[activeModule].create])&&activeModule!=="assets"&&<Btn title={`تقديم ${moduleConfig[activeModule].label}`} onPress={()=>{resetModuleForm();setGrievanceEntryChoice(activeModule==="grievances"?"GRIEVANCE":null);setModuleShowForm(true);}}/>}
           {(systemAdmin||permissions.ASSETS_ASSIGN)&&activeModule==="assets"&&<Btn title="تسجيل عهدة / تسليم أصل" onPress={()=>{resetModuleForm();setModuleShowForm(true);}}/>}
         </View>}
 
@@ -1387,7 +1338,7 @@ setGrievanceAttachment(null);setModuleBranch("ADMINISTRATION");setModuleRequired
           {activeModule==="services"&&<><Text style={s.sectionTitle}>إجراءات الموافقة والتنفيذ</Text><Field label="ملاحظات الإجراء" value={moduleNotes} onChangeText={setModuleNotes} placeholder="ملاحظات" multiline/><View style={s.chips}><Btn title="اعتماد" onPress={()=>runModuleAction("approve")}/><Btn title="إرجاع" secondary onPress={()=>runModuleAction("return")}/><Btn title="رفض" secondary onPress={()=>runModuleAction("reject")}/><Btn title="بدء التنفيذ" secondary onPress={()=>runModuleAction("start")}/><Btn title="إكمال" secondary onPress={()=>runModuleAction("complete")}/><Btn title="إغلاق" secondary onPress={()=>runModuleAction("close")}/></View></>}
         </View>}
       </>}
-      <Btn title="العودة إلى خدمات النظام" secondary onPress={()=>{setScreen("dashboard");setModuleSelected(null);}}/>
+      <Btn title="العودة إلى الرئيسية" secondary onPress={()=>{setScreen("dashboard");setModuleSelected(null);}}/>
     </ScrollView>}
 
     {screen==="assetRequest" && <ScrollView contentContainerStyle={[s.container,{paddingBottom:105}]}>
@@ -1399,7 +1350,7 @@ setGrievanceAttachment(null);setModuleBranch("ADMINISTRATION");setModuleRequired
         <Field label="المواصفات أو ملاحظات إضافية (اختياري)" value={assetRequestSpecs} onChangeText={setAssetRequestSpecs} placeholder="المواصفات المطلوبة إن وجدت" multiline />
         <Text style={s.sub}>مسار الطلب: المدير المباشر ← الخدمات الإدارية ← المراجعة.</Text>
         <Btn title="إرسال طلب العهدة" disabled={busy} onPress={submitAssetRequest}/>
-        <Btn title="رجوع" secondary onPress={()=>setScreen("dashboard")}/>
+        <Btn title="رجوع" secondary onPress={()=>setScreen("employeeRequestsHub")}/>
       </View>
     </ScrollView>}
 
@@ -1421,7 +1372,7 @@ setGrievanceAttachment(null);setModuleBranch("ADMINISTRATION");setModuleRequired
 
       <View style={s.statusFilterRow}>
         {[
-          ["ALL","الكل"],["REVIEW","قيد المراجعة"],["APPROVED","مقبولة"],["REJECTED","مرفوضة"],["RETURNED","معادة"],["IN_PROGRESS","قيد التنفيذ"]
+          ["ALL","الكل"],["REVIEW","تحت المراجعة"],["APPROVED","مقبولة"],["REJECTED","مرفوضة"],["RETURNED","معادة"],["IN_PROGRESS","قيد التنفيذ"]
         ].map(([v,l])=><Pressable key={v} onPress={()=>setRequestHubStatus(v)} style={[s.statusFilter,requestHubStatus===v&&s.statusFilterActive]}>
           <Text style={[s.statusFilterText,requestHubStatus===v&&s.statusFilterTextActive]}>{l}</Text>
         </Pressable>)}
@@ -1445,6 +1396,10 @@ setGrievanceAttachment(null);setModuleBranch("ADMINISTRATION");setModuleRequired
             <Text style={s.smallMuted}>رقم الطلب: {String(pick(r,["case_number","request_number"],"—"))}</Text>
             <Text style={s.smallMuted}>المرحلة: {stage}</Text>
             <Text style={s.smallMuted}>التاريخ: {formatDateOnly(pick(r,["created_at","submission_date"],null))}</Text>
+            <View style={s.routeBox}>
+              <Text style={s.routeLabel}>مسار الاعتمادات</Text>
+              <Text style={s.routeText}>{buildApprovalRouteSummary(r)}</Text>
+            </View>
           </Pressable>;
         })}
         {!requestHubFiltered.length&&<View style={s.emptyPanel}><Ionicons name="documents-outline" size={42} color="#B7BEC7"/><Text style={s.empty}>لا توجد طلبات بهذه الفلترة.</Text></View>}
@@ -1608,14 +1563,14 @@ setGrievanceAttachment(null);setModuleBranch("ADMINISTRATION");setModuleRequired
         {workflowData.branch_approvers.map((a:any,i:number)=><View key={String(pick(a,["id"],i))} style={s.responseCard}><Text style={s.responseTitle}>{String(pick(a,["branch_name","branch_code"],"فرع"))} — {pick(a,["role_code"],"")==="SERVICES_ADMIN"?"الخدمات الإدارية":"المراجعة"}</Text><Text style={s.smallMuted}>{employeeNameOf(a)} — {employeeNoOf(a)}</Text></View>)}
       </View>
       <Btn title="تحديث البيانات" secondary disabled={busy} onPress={async()=>{setBusy(true);try{await loadWorkflowManagementData();}catch(e:any){Alert.alert("تعذر التحديث",errText(e));}finally{setBusy(false);}}}/>
-      <Btn title="العودة إلى خدمات النظام" secondary onPress={()=>setScreen("dashboard")}/>
+      <Btn title="العودة إلى الرئيسية" secondary onPress={()=>setScreen("dashboard")}/>
     </ScrollView>}
     {screen!=="login" && screen!=="survey" && screen!=="result" && <BottomNav current={screen} onHome={()=>setScreen("dashboard")} onNotifications={()=>setScreen("notifications")} onSettings={()=>setScreen("settings")}/>}
     {busy && <View pointerEvents="none" style={s.loading}><ActivityIndicator color={C.primary}/></View>}
   </SafeAreaView>;
 }
 
-function MainSectionCard({icon,title,badge,text,onPress}:{icon:any;title:string;badge?:number;text:string;onPress:()=>void}){return <Pressable onPress={onPress} style={s.mainSectionCard}><View style={s.mainSectionIcon}><Ionicons name={icon} size={29} color={C.primary}/>{Number(badge||0)>0&&<View style={s.badge}><Text style={s.badgeText}>{Number(badge)>99?"99+":String(badge)}</Text></View>}</View><View style={s.mainSectionContent}><Text style={s.mainSectionTitle}>{title}</Text><Text style={s.mainSectionText}>{text}</Text></View><View style={s.mainSectionArrow}><Ionicons name="chevron-back-outline" size={20} color={C.primary}/></View></Pressable>}
+function MainSectionCard({icon,title,badge,text,onPress}:{icon:any;title:string;badge?:number;text:string;onPress:()=>void}){return <Pressable onPress={onPress} style={s.mainSectionCard}><View style={s.mainSectionIcon}><Ionicons name={icon} size={29} color={C.primary}/>{Number(badge||0)>0&&<View style={s.badge}><Text style={s.badgeText}>{Number(badge)>99?"99+":String(badge)}</Text></View>}</View><View style={s.mainSectionContent}><Text style={s.mainSectionTitle}>{title}</Text><Text style={s.mainSectionText}>{text}</Text></View><View style={s.mainSectionArrow}><Text style={s.chevronSymbol}>‹</Text></View></Pressable>}
 
 function ModuleIcon({name}:{name:any}){return <View style={s.moduleIcon}><Ionicons name={name} size={25} color={C.primary}/></View>;}
 
@@ -1637,7 +1592,7 @@ function AverageBar({title,value}:{title:string;value:number}){const v=Math.max(
 
 const s=StyleSheet.create({
  safe:{flex:1,backgroundColor:"#F7F7F7"},container:{padding:0,paddingBottom:40},hero:{backgroundColor:"#ECECEC",borderRadius:0,padding:20,marginBottom:14,borderBottomWidth:1,borderBottomColor:"#E0E0E0"},heroTitle:{color:C.text,fontSize:23,fontWeight:"900",textAlign:"right"},heroSub:{color:C.primary,fontSize:13,textAlign:"right",marginTop:7,lineHeight:21,fontWeight:"700"},
- card:{backgroundColor:"#fff",borderRadius:20,padding:18,marginBottom:14,borderWidth:0,shadowColor:"#000",shadowOpacity:.08,shadowRadius:10,shadowOffset:{width:0,height:3},elevation:3},grievanceSplit:{flexDirection:"row-reverse",gap:12,alignItems:"stretch"},grievancePanel:{flex:1,minHeight:210,borderWidth:1,borderColor:C.border,borderRadius:14,padding:14,backgroundColor:C.bg,alignItems:"flex-end",justifyContent:"flex-start"},grievancePanelTitle:{fontSize:17,fontWeight:"900",color:C.dark,textAlign:"right",marginTop:9},grievancePanelText:{fontSize:11,color:C.muted,textAlign:"right",lineHeight:19,marginTop:6,marginBottom:8},grievanceChoiceRow:{flexDirection:"row-reverse",gap:10},grievanceChoice:{flex:1,minHeight:150,borderWidth:1,borderColor:C.border,borderRadius:14,padding:14,backgroundColor:C.bg,alignItems:"flex-end"},grievanceChoiceTitle:{fontSize:15,fontWeight:"900",color:C.dark,textAlign:"right",marginTop:8},screenTopBar:{height:58,flexDirection:"row-reverse",alignItems:"center",justifyContent:"space-between",backgroundColor:"#fff",borderBottomWidth:1,borderBottomColor:"#E6E8EB",marginBottom:0,paddingHorizontal:12},backCircle:{width:42,height:42,alignItems:"center",justifyContent:"center"},screenTopTitle:{flex:1,fontSize:24,fontWeight:"900",color:C.text,textAlign:"center"},moduleTabs:{height:58,backgroundColor:"#fff",flexDirection:"row-reverse",borderBottomWidth:1,borderBottomColor:"#E4E6E9",marginBottom:14},moduleTab:{flex:1,alignItems:"center",justifyContent:"center",borderBottomWidth:3,borderBottomColor:"transparent"},moduleTabActive:{borderBottomColor:C.primary},moduleTabText:{fontSize:15,fontWeight:"800",color:C.text},moduleTabTextActive:{color:C.primary},grievanceDashboard:{flexDirection:"row-reverse",gap:12,marginBottom:15},grievanceMainCard:{flex:1,minHeight:225,backgroundColor:"#fff",borderRadius:18,padding:15,borderWidth:1,borderColor:"#E5E7EA",alignItems:"flex-end",justifyContent:"flex-start"},grievanceReportCard:{backgroundColor:"#F8F8F8"},grievanceMainIcon:{width:58,height:58,borderRadius:29,backgroundColor:"#F0F1F3",alignItems:"center",justifyContent:"center",marginBottom:11},grievanceMainTitle:{fontSize:18,fontWeight:"900",color:C.text,textAlign:"right"},grievanceMainText:{fontSize:11,color:C.muted,textAlign:"right",lineHeight:19,marginTop:6,marginBottom:12},grievanceAction:{marginTop:"auto",width:"100%",minHeight:42,borderRadius:10,backgroundColor:C.primary,flexDirection:"row-reverse",alignItems:"center",justifyContent:"center",gap:5},grievanceActionText:{color:"#fff",fontSize:12,fontWeight:"900"},reportCount:{marginTop:"auto",width:"100%",paddingTop:10,borderTopWidth:1,borderTopColor:"#E1E4E7",flexDirection:"row-reverse",alignItems:"center",gap:8},reportCountNumber:{fontSize:24,fontWeight:"900",color:C.primary},reportCountLabel:{fontSize:12,color:C.muted,fontWeight:"700"},sectionHeaderRow:{flexDirection:"row-reverse",alignItems:"center",gap:10},sectionHeaderLine:{flex:1,height:1,backgroundColor:"#E5E7EA"},grievanceReportItem:{backgroundColor:"#F8F8F8",borderRadius:16,padding:15,marginTop:11,borderWidth:1,borderColor:"#E4E6E9"},grievanceReportItemActive:{borderColor:C.primary,backgroundColor:C.pale},reportTopRow:{flexDirection:"row-reverse",alignItems:"flex-start",gap:10},reportTitleBlock:{flex:1},reportItemTitle:{fontSize:16,fontWeight:"900",color:C.text,textAlign:"right"},statusPill:{paddingHorizontal:12,paddingVertical:7,borderRadius:20},statusPillText:{fontSize:11,fontWeight:"900"},routeBox:{marginTop:12,padding:11,borderRadius:11,backgroundColor:"#fff",borderWidth:1,borderColor:"#ECEDEF"},routeLabel:{fontSize:11,fontWeight:"900",color:C.dark,textAlign:"right",marginBottom:4},routeText:{fontSize:11,color:C.muted,textAlign:"right",lineHeight:20},reportBottomRow:{marginTop:10,flexDirection:"row-reverse",alignItems:"center",justifyContent:"space-between"},emptyPanel:{alignItems:"center",paddingVertical:24},formHeading:{flexDirection:"row-reverse",alignItems:"center",gap:12,marginBottom:8},formHeadingIcon:{width:52,height:52,borderRadius:26,backgroundColor:"#F0F1F3",alignItems:"center",justifyContent:"center"},choiceLargeRow:{flexDirection:"row-reverse",gap:12,marginTop:8},choiceLarge:{flex:1,minHeight:175,borderWidth:1,borderColor:"#D9DDE2",borderRadius:16,padding:14,backgroundColor:"#F8F8F8",alignItems:"flex-end"},choiceIcon:{width:50,height:50,borderRadius:25,backgroundColor:"#fff",alignItems:"center",justifyContent:"center",marginBottom:10},choiceLargeTitle:{fontSize:16,fontWeight:"900",color:C.text,textAlign:"right"},choiceLargeText:{fontSize:11,color:C.muted,textAlign:"right",lineHeight:18,marginTop:5},selectedTypeBanner:{flexDirection:"row-reverse",alignItems:"center",gap:8,backgroundColor:C.pale,borderWidth:1,borderColor:"#F0D7D8",borderRadius:12,padding:11,marginBottom:12},selectedTypeText:{flex:1,fontSize:13,fontWeight:"900",color:C.dark,textAlign:"right"},changeType:{fontSize:11,fontWeight:"900",color:C.primary},homeHeader:{backgroundColor:"#fff",paddingHorizontal:24,paddingTop:22,paddingBottom:24,borderBottomWidth:1,borderBottomColor:"#E4E6E9",alignItems:"flex-end"},homeGreeting:{fontSize:30,fontWeight:"900",color:C.primary,textAlign:"right"},homeUserName:{fontSize:25,fontWeight:"900",color:C.text,textAlign:"right",marginTop:2},homeTitle:{fontSize:32,fontWeight:"900",color:C.text,textAlign:"right",alignSelf:"center",marginTop:18},homeList:{paddingHorizontal:18,paddingTop:18},managerShortcut:{paddingHorizontal:18},mainGrid:{flexDirection:"column",marginTop:10},mainSectionCard:{width:"100%",minHeight:94,backgroundColor:"#EDEDED",borderWidth:0,borderRadius:20,padding:14,marginBottom:12,flexDirection:"row-reverse",alignItems:"center",gap:12},mainSectionIcon:{width:58,height:58,borderRadius:29,backgroundColor:"#E1E1E1",alignItems:"center",justifyContent:"center",position:"relative"},badge:{position:"absolute",top:-5,right:-5,minWidth:22,height:22,paddingHorizontal:5,borderRadius:11,backgroundColor:C.primary,alignItems:"center",justifyContent:"center",borderWidth:2,borderColor:"#fff"},badgeText:{color:"#fff",fontSize:10,fontWeight:"900"},mainSectionContent:{flex:1},mainSectionTitle:{fontSize:17,fontWeight:"900",color:C.text,textAlign:"right"},mainSectionText:{fontSize:10,color:C.muted,textAlign:"right",lineHeight:17,marginTop:4},mainSectionArrow:{width:38,height:38,borderRadius:19,borderWidth:1,borderColor:C.primary,alignItems:"center",justifyContent:"center",backgroundColor:"#fff"},requestHubTabs:{backgroundColor:"#fff",paddingVertical:8,paddingHorizontal:10,flexDirection:"row-reverse",flexWrap:"wrap",borderBottomWidth:1,borderBottomColor:"#E4E6E9"},requestHubTab:{width:"33.33%",paddingVertical:13,alignItems:"center",borderBottomWidth:3,borderBottomColor:"transparent"},requestHubTabActive:{borderBottomColor:C.primary},requestHubTabText:{fontSize:12,fontWeight:"800",color:C.muted},requestHubTabTextActive:{color:C.primary,fontWeight:"900"},statusFilterRow:{backgroundColor:"#fff",padding:10,flexDirection:"row-reverse",flexWrap:"wrap",gap:7,borderBottomWidth:1,borderBottomColor:"#E4E6E9"},statusFilter:{borderWidth:1,borderColor:C.border,borderRadius:18,paddingHorizontal:11,paddingVertical:8,backgroundColor:"#fff"},statusFilterActive:{backgroundColor:C.primary,borderColor:C.primary},statusFilterText:{fontSize:10,fontWeight:"800",color:C.muted},statusFilterTextActive:{color:"#fff"},requestHubCard:{backgroundColor:"#F8F8F8",borderRadius:16,padding:14,marginTop:11,borderWidth:1,borderColor:"#E4E6E9"},requestHubTop:{flexDirection:"row-reverse",alignItems:"flex-start",gap:10,marginBottom:8},requestHubTitle:{fontSize:16,fontWeight:"900",color:C.text,textAlign:"right"},roleTabs:{flexDirection:"row-reverse",backgroundColor:"#fff",borderRadius:0,padding:0,marginBottom:15,borderBottomWidth:1,borderBottomColor:"#D9D9D9"},roleTab:{flex:1,paddingVertical:13,borderRadius:0,alignItems:"center",borderBottomWidth:3,borderBottomColor:"transparent"},roleTabActive:{backgroundColor:"#fff",borderBottomColor:C.primary},roleTabText:{fontSize:15,color:C.text,fontWeight:"800"},roleTabTextActive:{color:C.primary,fontWeight:"900"},managerHint:{backgroundColor:C.pale,borderRadius:12,padding:13,marginTop:10},title:{fontSize:21,fontWeight:"800",color:C.text,textAlign:"right"},sub:{fontSize:12,color:C.muted,textAlign:"right",marginTop:5,marginBottom:12,lineHeight:20},body:{fontSize:15,color:C.text,textAlign:"right",lineHeight:25,marginVertical:12},field:{marginBottom:14},label:{fontSize:14,fontWeight:"800",color:C.text,textAlign:"right",marginBottom:7},input:{borderWidth:1.5,borderColor:"#8E8E8E",borderRadius:14,backgroundColor:"#F4F4F4",paddingHorizontal:15,paddingVertical:13,fontSize:15,color:C.text,minHeight:55},readonly:{marginBottom:13,alignItems:"flex-end"},readonlyText:{fontSize:15,color:C.dark,fontWeight:"700"},chips:{flexDirection:"row",flexWrap:"wrap",justifyContent:"flex-end",gap:7},chip:{borderWidth:1,borderColor:C.border,borderRadius:9,padding:9,backgroundColor:"#fff"},chipActive:{backgroundColor:C.primary,borderColor:C.primary},chipText:{fontSize:12,color:C.text},white:{color:"#fff"},btn:{backgroundColor:C.primary,borderRadius:14,paddingVertical:14,alignItems:"center",marginTop:9,shadowColor:C.primary,shadowOpacity:.15,shadowRadius:6,elevation:2},btnText:{color:"#fff",fontWeight:"900",fontSize:15},btn2:{backgroundColor:"#fff",borderWidth:1.5,borderColor:C.primary},btnText2:{color:C.primary},moduleHead:{flexDirection:"row",alignItems:"center",gap:10,marginBottom:10},moduleIcon:{width:52,height:52,borderRadius:26,backgroundColor:"#E7E7E7",alignItems:"center",justifyContent:"center"},surveyCard:{borderWidth:0,backgroundColor:"#EDEDED",borderRadius:18,padding:16,marginTop:12,shadowColor:"#000",shadowOpacity:.06,shadowRadius:7,elevation:2},surveyTitle:{fontSize:16,fontWeight:"800",color:C.dark,textAlign:"right"},status:{fontSize:12,color:C.muted,textAlign:"right"},progress:{height:8,backgroundColor:"#E4E8ED",borderRadius:8,overflow:"hidden",marginTop:8},fill:{height:"100%",backgroundColor:C.primary},domain:{fontSize:17,fontWeight:"800",color:C.dark,textAlign:"right",marginVertical:10},qcard:{backgroundColor:"#fff",borderRadius:18,padding:16,marginBottom:12,borderWidth:0,shadowColor:"#000",shadowOpacity:.06,shadowRadius:7,elevation:2},qno:{fontSize:12,fontWeight:"800",color:C.primary,textAlign:"right",marginBottom:6},question:{fontSize:14,fontWeight:"700",color:C.text,textAlign:"right",lineHeight:23,marginBottom:11},scale:{flexDirection:"row",flexWrap:"wrap",justifyContent:"flex-end",gap:6},scaleItem:{width:57,minHeight:60,borderWidth:1,borderColor:C.border,borderRadius:8,padding:5,alignItems:"center",justifyContent:"center"},active:{backgroundColor:C.primary,borderColor:C.primary},val:{fontSize:16,fontWeight:"800",color:C.dark},lbl:{fontSize:9,color:C.muted,textAlign:"center",marginTop:3},done:{alignSelf:"center",width:62,height:62,borderRadius:31,backgroundColor:"#E8F6EE",color:C.success,fontSize:42,fontWeight:"800",textAlign:"center",lineHeight:60,marginBottom:12},score:{flexDirection:"row-reverse",justifyContent:"space-between",padding:12,borderBottomWidth:1,borderBottomColor:"#EDF0F3"},scoreTitle:{color:C.text,fontSize:13},scoreVal:{fontWeight:"800",color:C.dark},total:{backgroundColor:C.pale,borderBottomWidth:0,marginTop:5,borderRadius:8},sectionTitle:{fontSize:16,fontWeight:"800",color:C.dark,textAlign:"right",marginTop:20,marginBottom:10},barWrap:{marginBottom:12},barHead:{flexDirection:"row-reverse",justifyContent:"space-between",marginBottom:5},barTitle:{fontSize:12,color:C.text,fontWeight:"700"},barValue:{fontSize:12,color:C.dark,fontWeight:"800"},barTrack:{height:10,backgroundColor:"#E8EBEF",borderRadius:8,overflow:"hidden"},barFill:{height:"100%",backgroundColor:C.primary,borderRadius:8},metrics:{flexDirection:"row",gap:10},metric:{flex:1,backgroundColor:C.pale,padding:13,borderRadius:10,alignItems:"center",marginBottom:10},metricValue:{fontSize:21,fontWeight:"800",color:C.dark},metricTitle:{fontSize:11,color:C.muted,marginTop:5},toggle:{flexDirection:"row-reverse",justifyContent:"space-between",alignItems:"center",padding:12,backgroundColor:C.bg,borderRadius:9},toggleValue:{fontWeight:"800",color:C.dark},
+ card:{backgroundColor:"#fff",borderRadius:20,padding:18,marginBottom:14,borderWidth:0,shadowColor:"#000",shadowOpacity:.08,shadowRadius:10,shadowOffset:{width:0,height:3},elevation:3},grievanceSplit:{flexDirection:"row-reverse",gap:12,alignItems:"stretch"},grievancePanel:{flex:1,minHeight:210,borderWidth:1,borderColor:C.border,borderRadius:14,padding:14,backgroundColor:C.bg,alignItems:"flex-end",justifyContent:"flex-start"},grievancePanelTitle:{fontSize:17,fontWeight:"900",color:C.dark,textAlign:"right",marginTop:9},grievancePanelText:{fontSize:11,color:C.muted,textAlign:"right",lineHeight:19,marginTop:6,marginBottom:8},grievanceChoiceRow:{flexDirection:"row-reverse",gap:10},grievanceChoice:{flex:1,minHeight:150,borderWidth:1,borderColor:C.border,borderRadius:14,padding:14,backgroundColor:C.bg,alignItems:"flex-end"},grievanceChoiceTitle:{fontSize:15,fontWeight:"900",color:C.dark,textAlign:"right",marginTop:8},screenTopBar:{height:58,flexDirection:"row-reverse",alignItems:"center",justifyContent:"space-between",backgroundColor:"#fff",borderBottomWidth:1,borderBottomColor:"#E6E8EB",marginBottom:0,paddingHorizontal:12},backCircle:{width:42,height:42,alignItems:"center",justifyContent:"center"},screenTopTitle:{flex:1,fontSize:24,fontWeight:"900",color:C.text,textAlign:"center"},moduleTabs:{height:58,backgroundColor:"#fff",flexDirection:"row-reverse",borderBottomWidth:1,borderBottomColor:"#E4E6E9",marginBottom:14},moduleTab:{flex:1,alignItems:"center",justifyContent:"center",borderBottomWidth:3,borderBottomColor:"transparent"},moduleTabActive:{borderBottomColor:C.primary},moduleTabText:{fontSize:15,fontWeight:"800",color:C.text},moduleTabTextActive:{color:C.primary},grievanceDashboard:{flexDirection:"row-reverse",gap:12,marginBottom:15},grievanceMainCard:{flex:1,minHeight:225,backgroundColor:"#fff",borderRadius:18,padding:15,borderWidth:1,borderColor:"#E5E7EA",alignItems:"flex-end",justifyContent:"flex-start"},grievanceReportCard:{backgroundColor:"#F8F8F8"},grievanceMainIcon:{width:58,height:58,borderRadius:29,backgroundColor:"#F0F1F3",alignItems:"center",justifyContent:"center",marginBottom:11},grievanceMainTitle:{fontSize:18,fontWeight:"900",color:C.text,textAlign:"right"},grievanceMainText:{fontSize:11,color:C.muted,textAlign:"right",lineHeight:19,marginTop:6,marginBottom:12},grievanceAction:{marginTop:"auto",width:"100%",minHeight:42,borderRadius:10,backgroundColor:C.primary,flexDirection:"row-reverse",alignItems:"center",justifyContent:"center",gap:5},grievanceActionText:{color:"#fff",fontSize:12,fontWeight:"900"},reportCount:{marginTop:"auto",width:"100%",paddingTop:10,borderTopWidth:1,borderTopColor:"#E1E4E7",flexDirection:"row-reverse",alignItems:"center",gap:8},reportCountNumber:{fontSize:24,fontWeight:"900",color:C.primary},reportCountLabel:{fontSize:12,color:C.muted,fontWeight:"700"},sectionHeaderRow:{flexDirection:"row-reverse",alignItems:"center",gap:10},sectionHeaderLine:{flex:1,height:1,backgroundColor:"#E5E7EA"},grievanceReportItem:{backgroundColor:"#F8F8F8",borderRadius:16,padding:15,marginTop:11,borderWidth:1,borderColor:"#E4E6E9"},grievanceReportItemActive:{borderColor:C.primary,backgroundColor:C.pale},reportTopRow:{flexDirection:"row-reverse",alignItems:"flex-start",gap:10},reportTitleBlock:{flex:1},reportItemTitle:{fontSize:16,fontWeight:"900",color:C.text,textAlign:"right"},statusPill:{paddingHorizontal:12,paddingVertical:7,borderRadius:20},statusPillText:{fontSize:11,fontWeight:"900"},routeBox:{marginTop:12,padding:11,borderRadius:11,backgroundColor:"#fff",borderWidth:1,borderColor:"#ECEDEF"},routeLabel:{fontSize:11,fontWeight:"900",color:C.dark,textAlign:"right",marginBottom:4},routeText:{fontSize:11,color:C.muted,textAlign:"right",lineHeight:20},reportBottomRow:{marginTop:10,flexDirection:"row-reverse",alignItems:"center",justifyContent:"space-between"},emptyPanel:{alignItems:"center",paddingVertical:24},formHeading:{flexDirection:"row-reverse",alignItems:"center",gap:12,marginBottom:8},formHeadingIcon:{width:52,height:52,borderRadius:26,backgroundColor:"#F0F1F3",alignItems:"center",justifyContent:"center"},choiceLargeRow:{flexDirection:"row-reverse",gap:12,marginTop:8},choiceLarge:{flex:1,minHeight:175,borderWidth:1,borderColor:"#D9DDE2",borderRadius:16,padding:14,backgroundColor:"#F8F8F8",alignItems:"flex-end"},choiceIcon:{width:50,height:50,borderRadius:25,backgroundColor:"#fff",alignItems:"center",justifyContent:"center",marginBottom:10},choiceLargeTitle:{fontSize:16,fontWeight:"900",color:C.text,textAlign:"right"},choiceLargeText:{fontSize:11,color:C.muted,textAlign:"right",lineHeight:18,marginTop:5},selectedTypeBanner:{flexDirection:"row-reverse",alignItems:"center",gap:8,backgroundColor:C.pale,borderWidth:1,borderColor:"#F0D7D8",borderRadius:12,padding:11,marginBottom:12},selectedTypeText:{flex:1,fontSize:13,fontWeight:"900",color:C.dark,textAlign:"right"},changeType:{fontSize:11,fontWeight:"900",color:C.primary},homeTopBar:{backgroundColor:"#fff",paddingHorizontal:20,paddingVertical:14,borderBottomWidth:1,borderBottomColor:"#E4E6E9",alignItems:"center",justifyContent:"center"},homeTopTitle:{fontSize:30,fontWeight:"900",color:C.text,textAlign:"center"},homeHeader:{backgroundColor:"#fff",paddingHorizontal:24,paddingTop:18,paddingBottom:20,borderBottomWidth:1,borderBottomColor:"#E4E6E9",alignItems:"flex-end"},homeGreeting:{fontSize:28,fontWeight:"900",color:C.primary,textAlign:"right"},homeUserName:{fontSize:24,fontWeight:"900",color:C.text,textAlign:"right",marginTop:2},homeList:{paddingHorizontal:18,paddingTop:14},managerShortcut:{paddingHorizontal:18},mainGrid:{flexDirection:"column",marginTop:10},mainSectionCard:{width:"100%",minHeight:94,backgroundColor:"#EDEDED",borderWidth:0,borderRadius:20,padding:14,marginBottom:12,flexDirection:"row-reverse",alignItems:"center",gap:12},mainSectionIcon:{width:58,height:58,borderRadius:29,backgroundColor:"#E1E1E1",alignItems:"center",justifyContent:"center",position:"relative"},badge:{position:"absolute",top:-5,right:-5,minWidth:22,height:22,paddingHorizontal:5,borderRadius:11,backgroundColor:C.primary,alignItems:"center",justifyContent:"center",borderWidth:2,borderColor:"#fff"},badgeText:{color:"#fff",fontSize:10,fontWeight:"900"},mainSectionContent:{flex:1},mainSectionTitle:{fontSize:17,fontWeight:"900",color:C.text,textAlign:"right"},mainSectionText:{fontSize:10,color:C.muted,textAlign:"right",lineHeight:17,marginTop:4},mainSectionArrow:{width:36,height:36,borderRadius:18,borderWidth:1.5,borderColor:C.primary,alignItems:"center",justifyContent:"center",backgroundColor:"#fff"},chevronSymbol:{fontSize:22,lineHeight:24,fontWeight:"900",color:C.primary},requestHubTabs:{backgroundColor:"#fff",paddingVertical:8,paddingHorizontal:10,flexDirection:"row-reverse",flexWrap:"wrap",borderBottomWidth:1,borderBottomColor:"#E4E6E9"},requestHubTab:{width:"33.33%",paddingVertical:13,alignItems:"center",borderBottomWidth:3,borderBottomColor:"transparent"},requestHubTabActive:{borderBottomColor:C.primary},requestHubTabText:{fontSize:12,fontWeight:"800",color:C.muted},requestHubTabTextActive:{color:C.primary,fontWeight:"900"},statusFilterRow:{backgroundColor:"#fff",padding:10,flexDirection:"row-reverse",flexWrap:"wrap",gap:7,borderBottomWidth:1,borderBottomColor:"#E4E6E9"},statusFilter:{borderWidth:1,borderColor:C.border,borderRadius:18,paddingHorizontal:11,paddingVertical:8,backgroundColor:"#fff"},statusFilterActive:{backgroundColor:C.primary,borderColor:C.primary},statusFilterText:{fontSize:10,fontWeight:"800",color:C.muted},statusFilterTextActive:{color:"#fff"},requestHubCard:{backgroundColor:"#F8F8F8",borderRadius:16,padding:14,marginTop:11,borderWidth:1,borderColor:"#E4E6E9"},requestHubTop:{flexDirection:"row-reverse",alignItems:"flex-start",gap:10,marginBottom:8},requestHubTitle:{fontSize:16,fontWeight:"900",color:C.text,textAlign:"right"},roleTabs:{flexDirection:"row-reverse",backgroundColor:"#fff",borderRadius:0,padding:0,marginBottom:15,borderBottomWidth:1,borderBottomColor:"#D9D9D9"},roleTab:{flex:1,paddingVertical:13,borderRadius:0,alignItems:"center",borderBottomWidth:3,borderBottomColor:"transparent"},roleTabActive:{backgroundColor:"#fff",borderBottomColor:C.primary},roleTabText:{fontSize:15,color:C.text,fontWeight:"800"},roleTabTextActive:{color:C.primary,fontWeight:"900"},managerHint:{backgroundColor:C.pale,borderRadius:12,padding:13,marginTop:10},title:{fontSize:21,fontWeight:"800",color:C.text,textAlign:"right"},sub:{fontSize:12,color:C.muted,textAlign:"right",marginTop:5,marginBottom:12,lineHeight:20},body:{fontSize:15,color:C.text,textAlign:"right",lineHeight:25,marginVertical:12},field:{marginBottom:14},label:{fontSize:14,fontWeight:"800",color:C.text,textAlign:"right",marginBottom:7},input:{borderWidth:1.5,borderColor:"#8E8E8E",borderRadius:14,backgroundColor:"#F4F4F4",paddingHorizontal:15,paddingVertical:13,fontSize:15,color:C.text,minHeight:55},readonly:{marginBottom:13,alignItems:"flex-end"},readonlyText:{fontSize:15,color:C.dark,fontWeight:"700"},chips:{flexDirection:"row",flexWrap:"wrap",justifyContent:"flex-end",gap:7},chip:{borderWidth:1,borderColor:C.border,borderRadius:9,padding:9,backgroundColor:"#fff"},chipActive:{backgroundColor:C.primary,borderColor:C.primary},chipText:{fontSize:12,color:C.text},white:{color:"#fff"},btn:{backgroundColor:C.primary,borderRadius:14,paddingVertical:14,alignItems:"center",marginTop:9,shadowColor:C.primary,shadowOpacity:.15,shadowRadius:6,elevation:2},btnText:{color:"#fff",fontWeight:"900",fontSize:15},btn2:{backgroundColor:"#fff",borderWidth:1.5,borderColor:C.primary},btnText2:{color:C.primary},moduleHead:{flexDirection:"row",alignItems:"center",gap:10,marginBottom:10},moduleIcon:{width:52,height:52,borderRadius:26,backgroundColor:"#E7E7E7",alignItems:"center",justifyContent:"center"},surveyCard:{borderWidth:0,backgroundColor:"#EDEDED",borderRadius:18,padding:16,marginTop:12,shadowColor:"#000",shadowOpacity:.06,shadowRadius:7,elevation:2},surveyTitle:{fontSize:16,fontWeight:"800",color:C.dark,textAlign:"right"},status:{fontSize:12,color:C.muted,textAlign:"right"},progress:{height:8,backgroundColor:"#E4E8ED",borderRadius:8,overflow:"hidden",marginTop:8},fill:{height:"100%",backgroundColor:C.primary},domain:{fontSize:17,fontWeight:"800",color:C.dark,textAlign:"right",marginVertical:10},qcard:{backgroundColor:"#fff",borderRadius:18,padding:16,marginBottom:12,borderWidth:0,shadowColor:"#000",shadowOpacity:.06,shadowRadius:7,elevation:2},qno:{fontSize:12,fontWeight:"800",color:C.primary,textAlign:"right",marginBottom:6},question:{fontSize:14,fontWeight:"700",color:C.text,textAlign:"right",lineHeight:23,marginBottom:11},scale:{flexDirection:"row",flexWrap:"wrap",justifyContent:"flex-end",gap:6},scaleItem:{width:57,minHeight:60,borderWidth:1,borderColor:C.border,borderRadius:8,padding:5,alignItems:"center",justifyContent:"center"},active:{backgroundColor:C.primary,borderColor:C.primary},val:{fontSize:16,fontWeight:"800",color:C.dark},lbl:{fontSize:9,color:C.muted,textAlign:"center",marginTop:3},done:{alignSelf:"center",width:62,height:62,borderRadius:31,backgroundColor:"#E8F6EE",color:C.success,fontSize:42,fontWeight:"800",textAlign:"center",lineHeight:60,marginBottom:12},score:{flexDirection:"row-reverse",justifyContent:"space-between",padding:12,borderBottomWidth:1,borderBottomColor:"#EDF0F3"},scoreTitle:{color:C.text,fontSize:13},scoreVal:{fontWeight:"800",color:C.dark},total:{backgroundColor:C.pale,borderBottomWidth:0,marginTop:5,borderRadius:8},sectionTitle:{fontSize:16,fontWeight:"800",color:C.dark,textAlign:"right",marginTop:20,marginBottom:10},barWrap:{marginBottom:12},barHead:{flexDirection:"row-reverse",justifyContent:"space-between",marginBottom:5},barTitle:{fontSize:12,color:C.text,fontWeight:"700"},barValue:{fontSize:12,color:C.dark,fontWeight:"800"},barTrack:{height:10,backgroundColor:"#E8EBEF",borderRadius:8,overflow:"hidden"},barFill:{height:"100%",backgroundColor:C.primary,borderRadius:8},metrics:{flexDirection:"row",gap:10},metric:{flex:1,backgroundColor:C.pale,padding:13,borderRadius:10,alignItems:"center",marginBottom:10},metricValue:{fontSize:21,fontWeight:"800",color:C.dark},metricTitle:{fontSize:11,color:C.muted,marginTop:5},toggle:{flexDirection:"row-reverse",justifyContent:"space-between",alignItems:"center",padding:12,backgroundColor:C.bg,borderRadius:9},toggleValue:{fontWeight:"800",color:C.dark},
   attachmentButton:{flexDirection:"row",alignItems:"center",gap:8,borderWidth:1,borderColor:C.border,borderRadius:12,paddingVertical:12,paddingHorizontal:14,marginTop:8,backgroundColor:"#FFFFFF"},
   attachmentButtonText:{color:C.primary,fontWeight:"800",fontSize:14},
   attachmentPreview:{marginTop:7,padding:10,borderRadius:10,backgroundColor:C.pale,flexDirection:"row",alignItems:"center",justifyContent:"space-between"},exportRow:{flexDirection:"row-reverse",gap:8,marginBottom:12},exportBtn:{flex:1,padding:12,backgroundColor:C.pale,borderRadius:9,alignItems:"center"},exportText:{fontSize:12,fontWeight:"800",color:C.dark},responseCard:{borderWidth:0,backgroundColor:"#EDEDED",borderRadius:17,padding:14,marginTop:10,shadowColor:"#000",shadowOpacity:.05,shadowRadius:6,elevation:2},responseTitle:{fontWeight:"800",color:C.dark,textAlign:"right"},smallMuted:{fontSize:10,color:C.muted,textAlign:"right"},answerList:{borderTopWidth:1,borderTopColor:C.border,marginTop:10,paddingTop:7},answerLine:{paddingVertical:7,borderBottomWidth:1,borderBottomColor:"#F0F1F3"},answerText:{fontSize:12,color:C.text,textAlign:"right",lineHeight:19},answerValue:{fontSize:12,color:C.dark,fontWeight:"800",textAlign:"left",marginTop:3},empty:{textAlign:"center",color:C.muted,padding:15},selectedPanel:{marginTop:14,padding:12,borderRadius:10,backgroundColor:C.bg},dropdownButton:{minHeight:54,borderWidth:1.5,borderColor:"#8E8E8E",borderRadius:14,backgroundColor:"#F4F4F4",padding:14,flexDirection:"row-reverse",alignItems:"center",justifyContent:"space-between",marginBottom:9},dropdownButtonText:{fontSize:13,color:C.text,textAlign:"right",flex:1},dropdownArrow:{color:C.dark,fontWeight:"800",marginLeft:8},dropdownPanel:{borderWidth:1,borderColor:C.border,borderRadius:10,padding:9,backgroundColor:"#FAFBFC",marginBottom:10},dropdownList:{maxHeight:230,marginTop:6},dropdownOption:{paddingVertical:11,paddingHorizontal:8,borderBottomWidth:1,borderBottomColor:"#E9EDF1"},dropdownOptionActive:{backgroundColor:C.pale},dropdownOptionText:{fontSize:13,color:C.text,textAlign:"right"},bulkActions:{marginTop:12,marginBottom:8},bulkActionButtons:{flexDirection:"row-reverse",flexWrap:"wrap",gap:7,marginTop:8},smallAction:{borderWidth:1,borderColor:C.border,borderRadius:8,paddingVertical:7,paddingHorizontal:9,backgroundColor:"#fff"},smallActionText:{fontSize:11,color:C.dark,fontWeight:"700"},bulkEmployeeList:{maxHeight:300,borderWidth:1,borderColor:C.border,borderRadius:10,paddingHorizontal:8,marginTop:5},bulkEmployeeRow:{flexDirection:"row-reverse",alignItems:"center",gap:10,paddingVertical:10,borderBottomWidth:1,borderBottomColor:"#EDF0F3"},checkboxBox:{width:23,height:23,borderRadius:5,borderWidth:1,borderColor:C.border,alignItems:"center",justifyContent:"center",backgroundColor:"#fff"},checkboxBoxActive:{backgroundColor:C.primary,borderColor:C.primary},checkboxMark:{color:"#fff",fontWeight:"900"},loading:{position:"absolute",top:8,right:8,backgroundColor:"#fff",padding:7,borderRadius:20},bottomNav:{position:"absolute",left:0,right:0,bottom:0,height:78,backgroundColor:"#fff",borderTopWidth:1,borderTopColor:"#D8D8D8",flexDirection:"row-reverse",justifyContent:"space-around",alignItems:"center",paddingBottom:7,shadowOpacity:.08,shadowRadius:8,elevation:10},navItem:{flex:1,alignItems:"center",justifyContent:"center"},navIcon:{width:42,height:42,borderRadius:21,alignItems:"center",justifyContent:"center",backgroundColor:"#E8E8E8"},navIconActive:{backgroundColor:C.primary},navLabel:{fontSize:10,color:"#9A9A9A",fontWeight:"700",marginTop:3},navLabelActive:{color:C.primary,fontWeight:"900"},noticeRow:{flexDirection:"row-reverse",alignItems:"center",gap:12},noticeIcon:{width:50,height:50,borderRadius:25,backgroundColor:"#F1F3F5",alignItems:"center",justifyContent:"center"},profileHead:{flexDirection:"row-reverse",alignItems:"center",gap:12,marginBottom:10},profileIcon:{width:58,height:58,borderRadius:29,backgroundColor:"#F1F3F5",alignItems:"center",justifyContent:"center"}

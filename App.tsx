@@ -78,13 +78,23 @@ const branchCodeOf = (r:any) => String(pick(r,["branch_code","code"]));
 const branchNameOf = (r:any) => String(pick(r,["branch_name","name","branch"]));
 
 export default function App() {
-  const [screen,setScreen] = useState<"login"|"dashboard"|"home"|"employee"|"survey"|"result"|"admin"|"workflow"|"employees"|"module"|"surveyHub"|"settings"|"notifications"|"employeeRequests"|"employeeRequestsHub"|"assetRequest"|"performanceHub"|"performanceTask"|"performanceResults">("login");
+  const [screen,setScreen] = useState<"login"|"dashboard"|"home"|"employee"|"survey"|"result"|"admin"|"workflow"|"employees"|"module"|"surveyHub"|"settings"|"notifications"|"employeeRequests"|"employeeRequestsHub"|"assetRequest"|"performanceHub"|"performanceTask"|"performanceResults"|"orgStructure">("login");
   const [employeeNo,setEmployeeNo] = useState("");
   const [password,setPassword] = useState("");
   const [employee,setEmployee] = useState<Employee|null>(null);
   const [roleCodes,setRoleCodes] = useState<string[]>([]);
   const [permissions,setPermissions] = useState<Record<string,boolean>>({});
   const [systemAdmin,setSystemAdmin] = useState(false);
+  const [orgStructureAdmin,setOrgStructureAdmin] = useState(false);
+  const [orgUnits,setOrgUnits] = useState<any[]>([]);
+  const [orgEmployees,setOrgEmployees] = useState<any[]>([]);
+  const [orgPositions,setOrgPositions] = useState<any[]>([]);
+  const [orgDirectManagers,setOrgDirectManagers] = useState<any[]>([]);
+  const [orgSelectedUnitCode,setOrgSelectedUnitCode] = useState("");
+  const [orgPositionSearch,setOrgPositionSearch] = useState("");
+  const [orgSelectedPositionEmployee,setOrgSelectedPositionEmployee] = useState<any>(null);
+  const [orgDepartmentSearch,setOrgDepartmentSearch] = useState("");
+  const [orgSelectedDepartmentEmployee,setOrgSelectedDepartmentEmployee] = useState<any>(null);
   const [catalog,setCatalog] = useState<Survey[]>([]);
   const [surveyParticipation,setSurveyParticipation] = useState<Record<number,boolean>>({});
   const [selectedSurvey,setSelectedSurvey] = useState<Survey|null>(null);
@@ -302,6 +312,16 @@ export default function App() {
     }
     const isSystemAdministrator = adminFlag || finalRoleCodes.includes("SYSTEM_ADMIN");
     setSystemAdmin(isSystemAdministrator);
+    let orgAdminFlag=false;
+    try{
+      const {data:orgAdminData,error:orgAdminError}=await supabase.rpc("is_org_structure_admin");
+      if(orgAdminError) throw orgAdminError;
+      orgAdminFlag=orgAdminData===true || String(orgAdminData??"").toLowerCase()==="true" || orgAdminData?.is_org_structure_admin===true;
+    }catch(orgAdminError:any){
+      console.warn("is_org_structure_admin check:",errText(orgAdminError));
+      orgAdminFlag=false;
+    }
+    setOrgStructureAdmin(orgAdminFlag);
     if (adminCheckError) console.warn("is_system_admin check:", adminCheckError.message);
 
     let surveyAdmin=false;
@@ -358,7 +378,7 @@ export default function App() {
       finally{if(alive) setBusy(false);}
     });
     const {data:{subscription}}=supabase.auth.onAuthStateChange((event)=>{
-      if(event==="SIGNED_OUT" && alive){setEmployee(null);setRoleCodes([]);setPermissions({});setSystemAdmin(false);setScreen("login");}
+      if(event==="SIGNED_OUT" && alive){setEmployee(null);setRoleCodes([]);setPermissions({});setSystemAdmin(false);setOrgStructureAdmin(false);setOrgUnits([]);setOrgEmployees([]);setOrgPositions([]);setOrgDirectManagers([]);setScreen("login");}
     });
     return ()=>{alive=false;subscription.unsubscribe();};
   },[]);
@@ -548,6 +568,120 @@ export default function App() {
   }).slice(0,100);
   const activeEmployeesCount=employeesRows.filter((r:any)=>r.is_active===true).length;
   const inactiveEmployeesCount=employeesRows.length-activeEmployeesCount;
+
+  const loadOrgStructureData = async () => {
+    if(!orgStructureAdmin) throw new Error("هذه الشاشة متاحة للحساب المخوّل بإدارة الهيكل التنظيمي فقط.");
+    const [unitsRes,employeesRes,positionsRes,directManagersRes]=await Promise.all([
+      supabase.from("org_structure_units").select("id,unit_code,unit_name,unit_type,parent_unit_id,is_active").eq("is_active",true).order("unit_name",{ascending:true}),
+      supabase.from("employees").select("id,employee_number,employee_name,job_title,is_active,org_unit_id").order("employee_number",{ascending:true}).limit(1000),
+      supabase.from("org_structure_positions").select("id,unit_id,employee_id,position_code,is_active,valid_from,valid_until").eq("is_active",true),
+      supabase.from("org_employee_direct_manager_v").select("employee_number,direct_manager_number,direct_manager_name,employee_unit_code,employee_unit_name,manager_role")
+    ]);
+    if(unitsRes.error) throw unitsRes.error;
+    if(employeesRes.error) throw employeesRes.error;
+    if(positionsRes.error) throw positionsRes.error;
+    if(directManagersRes.error) console.warn("org_employee_direct_manager_v:",directManagersRes.error.message);
+    setOrgUnits(unitsRes.data||[]);
+    setOrgEmployees(employeesRes.data||[]);
+    setOrgPositions(positionsRes.data||[]);
+    setOrgDirectManagers(directManagersRes.error?[]:(directManagersRes.data||[]));
+    if(!orgSelectedUnitCode && unitsRes.data?.length) setOrgSelectedUnitCode(String(unitsRes.data.find((u:any)=>u.unit_type==="ADMINISTRATION")?.unit_code||unitsRes.data[0].unit_code));
+    return {units:unitsRes.data||[],employees:employeesRes.data||[],positions:positionsRes.data||[]};
+  };
+
+  const openOrgStructure = async () => {
+    if(!orgStructureAdmin){Alert.alert("غير مصرح","لا تملك صلاحية إدارة الهيكل التنظيمي.");return;}
+    setBusy(true);
+    try{
+      await loadOrgStructureData();
+      setOrgPositionSearch("");setOrgDepartmentSearch("");
+      setOrgSelectedPositionEmployee(null);setOrgSelectedDepartmentEmployee(null);
+      setScreen("orgStructure");
+    }catch(e:any){Alert.alert("تعذر تحميل الهيكل التنظيمي",errText(e));}
+    finally{setBusy(false);}
+  };
+
+  const selectedOrgUnit=orgUnits.find((u:any)=>u.unit_code===orgSelectedUnitCode)||null;
+  const orgUnitName=(unitId:any)=>String(orgUnits.find((u:any)=>u.id===unitId)?.unit_name||"غير محدد");
+  const orgEmployeeById=(employeeId:any)=>orgEmployees.find((e:any)=>e.id===employeeId)||null;
+  const selectedOrgPositionCode=selectedOrgUnit?.unit_type==="ADMINISTRATION"?"ADMIN_MANAGER":"DEPARTMENT_HEAD";
+  const selectedOrgPosition=orgPositions.find((p:any)=>p.unit_id===selectedOrgUnit?.id&&p.position_code===selectedOrgPositionCode)||null;
+  const selectedOrgPositionEmployee=selectedOrgPosition?orgEmployeeById(selectedOrgPosition.employee_id):null;
+  const orgEmployeesInSelectedDepartment=selectedOrgUnit?.unit_type==="DEPARTMENT"?orgEmployees.filter((e:any)=>e.org_unit_id===selectedOrgUnit.id):[];
+  const orgPositionEmployeeResults=orgEmployees.filter((e:any)=>e.is_active===true&&(
+    !orgPositionSearch.trim()||String(e.employee_number||"").includes(orgPositionSearch.trim())||String(e.employee_name||"").toLowerCase().includes(orgPositionSearch.trim().toLowerCase())
+  )).slice(0,35);
+  const orgDepartmentEmployeeResults=orgEmployees.filter((e:any)=>e.is_active===true&&(
+    !orgDepartmentSearch.trim()||String(e.employee_number||"").includes(orgDepartmentSearch.trim())||String(e.employee_name||"").toLowerCase().includes(orgDepartmentSearch.trim().toLowerCase())
+  )).slice(0,45);
+
+  const saveOrgPosition = async () => {
+    if(!orgStructureAdmin||!selectedOrgUnit||!orgSelectedPositionEmployee){Alert.alert("بيانات ناقصة","اختر الوحدة التنظيمية والموظف أولاً.");return;}
+    setBusy(true);
+    try{
+      const {error}=await supabase.rpc("assign_org_structure_position",{
+        p_employee_number:String(orgSelectedPositionEmployee.employee_number),
+        p_unit_code:String(selectedOrgUnit.unit_code),
+        p_position_code:selectedOrgPositionCode
+      });
+      if(error) throw error;
+      await loadOrgStructureData();
+      setOrgSelectedPositionEmployee(null);setOrgPositionSearch("");
+      Alert.alert("تم الحفظ",selectedOrgPositionCode==="ADMIN_MANAGER"?"تم تعيين مدير الإدارة بنجاح.":"تم تعيين رئيس القسم بنجاح.");
+    }catch(e:any){Alert.alert("تعذر تعيين المسؤول",errText(e));}
+    finally{setBusy(false);}
+  };
+
+  const removeOrgPosition = async () => {
+    if(!orgStructureAdmin||!selectedOrgUnit||!selectedOrgPosition)return;
+    const roleLabel=selectedOrgPositionCode==="ADMIN_MANAGER"?"مدير الإدارة":"رئيس القسم";
+    Alert.alert("تأكيد إلغاء التعيين",`هل تريد إلغاء تعيين ${roleLabel} للوحدة: ${selectedOrgUnit.unit_name}؟`,[
+      {text:"تراجع",style:"cancel"},
+      {text:"إلغاء التعيين",style:"destructive",onPress:async()=>{
+        setBusy(true);
+        try{
+          const {error}=await supabase.rpc("unassign_org_structure_position",{p_unit_code:selectedOrgUnit.unit_code,p_position_code:selectedOrgPositionCode});
+          if(error) throw error;
+          await loadOrgStructureData();
+          Alert.alert("تم الحفظ","تم إلغاء التعيين.");
+        }catch(e:any){Alert.alert("تعذر إلغاء التعيين",errText(e));}
+        finally{setBusy(false);}
+      }}
+    ]);
+  };
+
+  const assignOrgEmployeeToDepartment = async () => {
+    if(!orgStructureAdmin||selectedOrgUnit?.unit_type!=="DEPARTMENT"||!orgSelectedDepartmentEmployee){Alert.alert("بيانات ناقصة","اختر قسمًا وموظفًا نشطًا.");return;}
+    setBusy(true);
+    try{
+      const {error}=await supabase.rpc("set_employee_org_unit",{
+        p_employee_number:String(orgSelectedDepartmentEmployee.employee_number),
+        p_unit_code:String(selectedOrgUnit.unit_code)
+      });
+      if(error) throw error;
+      await loadOrgStructureData();
+      setOrgSelectedDepartmentEmployee(null);setOrgDepartmentSearch("");
+      Alert.alert("تم الحفظ","تم ربط الموظف بالقسم المحدد. ستُحتسب تبعيته المباشرة وفق رئيس القسم المعين.");
+    }catch(e:any){Alert.alert("تعذر ربط الموظف بالقسم",errText(e));}
+    finally{setBusy(false);}
+  };
+
+  const removeOrgEmployeeFromDepartment = async (emp:any) => {
+    if(!orgStructureAdmin||!emp?.employee_number)return;
+    Alert.alert("تأكيد فك الارتباط",`هل تريد إلغاء ربط ${emp.employee_name} بالقسم الحالي؟`,[
+      {text:"تراجع",style:"cancel"},
+      {text:"فك الارتباط",style:"destructive",onPress:async()=>{
+        setBusy(true);
+        try{
+          const {error}=await supabase.rpc("set_employee_org_unit",{p_employee_number:String(emp.employee_number),p_unit_code:null});
+          if(error) throw error;
+          await loadOrgStructureData();
+          Alert.alert("تم الحفظ","تم فك ارتباط الموظف بالقسم.");
+        }catch(e:any){Alert.alert("تعذر فك الارتباط",errText(e));}
+        finally{setBusy(false);}
+      }}
+    ]);
+  };
 
   const loadWorkflowManagementData = async () => {
     if(!systemAdmin) throw new Error("هذه الشاشة متاحة لمدير النظام فقط.");
@@ -1285,7 +1419,7 @@ export default function App() {
     ]);
   };
   const reset = () => {setScreen("dashboard");setSelectedSurvey(null);setAnswers({});setReason("");setResult(null);};
-  const logout = async () => {await supabase.auth.signOut();setEmployee(null);setEmployeeNo("");setPassword("");setCatalog([]);setSelectedSurvey(null);setAdminRows([]);setRoleCodes([]);setPermissions({});setSystemAdmin(false);setEmployeesRows([]);setSelectedEmployeeRecord(null);setScreen("login");};
+  const logout = async () => {await supabase.auth.signOut();setEmployee(null);setEmployeeNo("");setPassword("");setCatalog([]);setSelectedSurvey(null);setAdminRows([]);setRoleCodes([]);setPermissions({});setSystemAdmin(false);setOrgStructureAdmin(false);setOrgUnits([]);setOrgEmployees([]);setOrgPositions([]);setOrgDirectManagers([]);setEmployeesRows([]);setSelectedEmployeeRecord(null);setScreen("login");};
 
   return <SafeAreaView style={s.safe}><StatusBar barStyle="dark-content"/>
     {screen==="login" && <ScrollView contentContainerStyle={[s.container,{justifyContent:"center",flexGrow:1,paddingHorizontal:18}]}>
@@ -1321,6 +1455,7 @@ export default function App() {
         {(systemAdmin||permissions.EMPLOYEES_VIEW)&&<MainSectionCard icon="people-outline" title="إدارة الموظفين" text="عرض وبحث وتحديث بيانات الموظفين." onPress={openEmployeeManagement}/>}
         {(systemAdmin||permissions.REPORTS_VIEW)&&<MainSectionCard icon="analytics-outline" title="التقارير والمؤشرات" text="متابعة المؤشرات والتقارير الإحصائية." onPress={()=>openModule("reports")}/>}
         {systemAdmin&&<MainSectionCard icon="git-network-outline" title="مسارات الموافقات" text="إعداد المدير المباشر ومسؤولي المراحل حسب الفرع." onPress={openWorkflowManagement}/>}
+        {orgStructureAdmin&&<MainSectionCard icon="business-outline" title="الهيكل التنظيمي" text="إدارة الإدارات والأقسام، تعيين المديرين ورؤساء الأقسام، وربط الموظفين بوحداتهم." onPress={openOrgStructure}/>}
       </View>}
       <View style={s.homeList}>
         <MainSectionCard icon="log-out-outline" title="تسجيل الخروج" text="إنهاء الجلسة الحالية والعودة لشاشة الدخول." onPress={logout}/>
@@ -1820,6 +1955,66 @@ export default function App() {
       <View style={s.card}><View style={s.profileHead}><View style={s.profileIcon}><Ionicons name="person-outline" size={30} color={C.primary}/></View><View style={{flex:1}}><Text style={s.title}>{employee?.employee_name||"المستخدم"}</Text><Text style={s.sub}>الرقم الوظيفي: {employee?.employee_number||"—"}</Text></View></View>
         <Btn title="تسجيل الخروج" secondary onPress={logout}/>
       </View>
+    </ScrollView>}
+
+    {screen==="orgStructure" && orgStructureAdmin && <ScrollView contentContainerStyle={[s.container,{paddingBottom:105}]} keyboardShouldPersistTaps="handled">
+      <View style={s.screenTopBar}><Pressable onPress={()=>setScreen("dashboard")} style={s.backCircle}><Ionicons name="arrow-forward" size={25} color={C.text}/></Pressable><Text style={s.screenTopTitle}>الهيكل التنظيمي</Text><Pressable onPress={openOrgStructure} style={s.backCircle}><Ionicons name="refresh" size={22} color={C.primary}/></Pressable></View>
+      <View style={s.hero}><Text style={s.heroTitle}>إدارة الهيكل التنظيمي</Text><Text style={s.heroSub}>الموظف ← رئيس القسم ← مدير الإدارة</Text></View>
+      <View style={s.card}>
+        <View style={{flexDirection:"row-reverse",flexWrap:"wrap",gap:8}}>
+          <View style={[s.metric,{minWidth:"45%"}]}><Text style={s.metricValue}>{orgUnits.filter((u:any)=>u.unit_type==="ADMINISTRATION").length}</Text><Text style={s.metricTitle}>الإدارات</Text></View>
+          <View style={[s.metric,{minWidth:"45%"}]}><Text style={s.metricValue}>{orgUnits.filter((u:any)=>u.unit_type==="DEPARTMENT").length}</Text><Text style={s.metricTitle}>الأقسام</Text></View>
+          <View style={[s.metric,{minWidth:"45%"}]}><Text style={s.metricValue}>{orgEmployees.length}</Text><Text style={s.metricTitle}>إجمالي الموظفين</Text></View>
+          <View style={[s.metric,{minWidth:"45%"}]}><Text style={s.metricValue}>{orgEmployees.filter((e:any)=>!!e.org_unit_id).length}</Text><Text style={s.metricTitle}>المربوطون بأقسام</Text></View>
+        </View>
+        <Text style={s.sub}>اختر الإدارة أو أحد أقسامها لإدارة المسؤولين والموظفين. لم يتم توزيع الموظفين تلقائيًا اعتمادًا على المسميات القديمة؛ يتم الربط من هذه الشاشة لتجنب أي تعيين غير مؤكد.</Text>
+      </View>
+      <View style={s.card}><Text style={s.title}>الإدارات والأقسام</Text>
+        {orgUnits.filter((u:any)=>u.unit_type==="ADMINISTRATION").map((admin:any)=>{
+          const adminPosition=orgPositions.find((p:any)=>p.unit_id===admin.id&&p.position_code==="ADMIN_MANAGER");
+          const adminManager=adminPosition?orgEmployeeById(adminPosition.employee_id):null;
+          const children=orgUnits.filter((u:any)=>u.unit_type==="DEPARTMENT"&&u.parent_unit_id===admin.id);
+          const adminSelected=orgSelectedUnitCode===admin.unit_code;
+          return <View key={admin.id} style={{borderWidth:1,borderColor:adminSelected?C.primary:C.border,borderRadius:13,padding:11,marginTop:10,backgroundColor:adminSelected?C.pale:"#FFFFFF"}}>
+            <Pressable onPress={()=>{setOrgSelectedUnitCode(admin.unit_code);setOrgSelectedPositionEmployee(null);setOrgSelectedDepartmentEmployee(null);}} style={{flexDirection:"row-reverse",alignItems:"center",justifyContent:"space-between"}}>
+              <View style={{flex:1}}><Text style={s.responseTitle}>{admin.unit_name}</Text><Text style={s.smallMuted}>مدير الإدارة: {adminManager?`${adminManager.employee_name} (${adminManager.employee_number})`:"غير معيّن"}</Text></View>
+              <Ionicons name={adminSelected?"chevron-down":"chevron-back"} size={20} color={C.primary}/>
+            </Pressable>
+            <View style={{flexDirection:"row-reverse",flexWrap:"wrap",gap:7,marginTop:10}}>{children.map((dep:any)=>{
+              const headPosition=orgPositions.find((p:any)=>p.unit_id===dep.id&&p.position_code==="DEPARTMENT_HEAD");
+              const head=headPosition?orgEmployeeById(headPosition.employee_id):null;
+              const chosen=orgSelectedUnitCode===dep.unit_code;
+              return <Pressable key={dep.id} onPress={()=>{setOrgSelectedUnitCode(dep.unit_code);setOrgSelectedPositionEmployee(null);setOrgSelectedDepartmentEmployee(null);}} style={[s.chip,chosen&&s.chipActive,{minWidth:"46%"}]}><Text style={[s.chipText,chosen&&s.white,{fontWeight:"800"}]}>{dep.unit_name}</Text><Text style={[s.smallMuted,chosen&&{color:"#FFFFFF"}]}>{head?`الرئيس: ${head.employee_name}`:"رئيس القسم: غير معيّن"}</Text></Pressable>;
+            })}</View>
+          </View>;
+        })}
+      </View>
+      {selectedOrgUnit&&<View style={s.card}>
+        <Text style={s.title}>{selectedOrgUnit.unit_name}</Text>
+        <Text style={s.sub}>{selectedOrgUnit.unit_type==="ADMINISTRATION"?"تعيين مدير الإدارة المسؤول عن رؤساء الأقسام التابعة لها.":"تعيين رئيس القسم وربط الموظفين بهذا القسم."}</Text>
+        <View style={s.selectedPanel}>
+          <Text style={s.label}>{selectedOrgPositionCode==="ADMIN_MANAGER"?"المسؤول الحالي: مدير الإدارة":"المسؤول الحالي: رئيس القسم"}</Text>
+          {selectedOrgPositionEmployee?<><Text style={s.responseTitle}>{selectedOrgPositionEmployee.employee_name} — {selectedOrgPositionEmployee.employee_number}</Text><Text style={s.smallMuted}>منذ: {formatDateOnly(selectedOrgPosition.valid_from)}</Text><Btn title="إلغاء تعيين المسؤول الحالي" secondary disabled={busy} onPress={removeOrgPosition}/></>:<Text style={s.empty}>لا يوجد مسؤول معيّن لهذه الوحدة حاليًا.</Text>}
+        </View>
+        <Text style={s.label}>البحث عن موظف لتعيينه</Text>
+        <TextInput value={orgPositionSearch} onChangeText={setOrgPositionSearch} style={s.input} placeholder="ابحث بالاسم أو الرقم الوظيفي" placeholderTextColor="#9AA3AD" textAlign="right"/>
+        <View style={s.dropdownPanel}><ScrollView nestedScrollEnabled style={s.dropdownList} keyboardShouldPersistTaps="handled">{orgPositionEmployeeResults.map((emp:any)=><Pressable key={emp.id} onPress={()=>setOrgSelectedPositionEmployee(emp)} style={[s.dropdownOption,orgSelectedPositionEmployee?.id===emp.id&&s.dropdownOptionActive]}><Text style={s.dropdownOptionText}>{emp.employee_name} — {emp.employee_number}</Text><Text style={s.smallMuted}>{emp.job_title||"المسمى الوظيفي غير محدد"}</Text></Pressable>)}{!orgPositionEmployeeResults.length&&<Text style={s.empty}>لا توجد نتائج مطابقة.</Text>}</ScrollView></View>
+        {orgSelectedPositionEmployee&&<View style={s.selectedPanel}><Text style={s.responseTitle}>الموظف المختار: {orgSelectedPositionEmployee.employee_name} — {orgSelectedPositionEmployee.employee_number}</Text><Btn title={selectedOrgPositionCode==="ADMIN_MANAGER"?"تعيين مدير الإدارة":"تعيين رئيس القسم"} disabled={busy} onPress={saveOrgPosition}/></View>}
+      </View>}
+      {selectedOrgUnit?.unit_type==="DEPARTMENT"&&<View style={s.card}>
+        <Text style={s.title}>موظفو قسم {selectedOrgUnit.unit_name}</Text>
+        <Text style={s.sub}>اختر موظفًا لربطه بهذا القسم. إذا كان مرتبطًا بقسم آخر فسيُنقل مباشرة إلى القسم المحدد.</Text>
+        <TextInput value={orgDepartmentSearch} onChangeText={setOrgDepartmentSearch} style={s.input} placeholder="ابحث عن موظف بالاسم أو الرقم" placeholderTextColor="#9AA3AD" textAlign="right"/>
+        <View style={s.dropdownPanel}><ScrollView nestedScrollEnabled style={s.dropdownList} keyboardShouldPersistTaps="handled">{orgDepartmentEmployeeResults.map((emp:any)=>{
+          const currentUnit=orgUnitName(emp.org_unit_id);const already=emp.org_unit_id===selectedOrgUnit.id;
+          return <Pressable key={emp.id} onPress={()=>setOrgSelectedDepartmentEmployee(emp)} style={[s.dropdownOption,orgSelectedDepartmentEmployee?.id===emp.id&&s.dropdownOptionActive]}><Text style={s.dropdownOptionText}>{emp.employee_name} — {emp.employee_number}</Text><Text style={s.smallMuted}>{already?"مرتبط بهذا القسم":`القسم الحالي: ${currentUnit}`}</Text></Pressable>;
+        })}{!orgDepartmentEmployeeResults.length&&<Text style={s.empty}>لا توجد نتائج مطابقة.</Text>}</ScrollView></View>
+        {orgSelectedDepartmentEmployee&&<View style={s.selectedPanel}><Text style={s.responseTitle}>{orgSelectedDepartmentEmployee.employee_name} — {orgSelectedDepartmentEmployee.employee_number}</Text><Text style={s.smallMuted}>القسم الحالي: {orgUnitName(orgSelectedDepartmentEmployee.org_unit_id)}</Text><Btn title="ربط / نقل الموظف إلى هذا القسم" disabled={busy||orgSelectedDepartmentEmployee.org_unit_id===selectedOrgUnit.id} onPress={assignOrgEmployeeToDepartment}/></View>}
+        <Text style={s.sectionTitle}>الموظفون المرتبطون بالقسم ({orgEmployeesInSelectedDepartment.length})</Text>
+        {orgEmployeesInSelectedDepartment.slice(0,250).map((emp:any)=>{const direct=orgDirectManagers.find((m:any)=>m.employee_number===emp.employee_number);return <View key={emp.id} style={[s.responseCard,{flexDirection:"row-reverse",alignItems:"center",justifyContent:"space-between",gap:8}]}><View style={{flex:1}}><Text style={s.responseTitle}>{emp.employee_name}</Text><Text style={s.smallMuted}>{emp.employee_number} — {emp.job_title||"المسمى غير محدد"}</Text><Text style={s.smallMuted}>{direct?`المسؤول المباشر: ${direct.direct_manager_name} (${direct.direct_manager_number})`:"المسؤول المباشر غير محدد بعد"}</Text></View><Pressable onPress={()=>removeOrgEmployeeFromDepartment(emp)} style={s.smallAction}><Text style={s.smallActionText}>فك الارتباط</Text></Pressable></View>;})}
+        {!orgEmployeesInSelectedDepartment.length&&<Text style={s.empty}>لا يوجد موظفون مرتبطون بهذا القسم حتى الآن.</Text>}
+      </View>}
+      <View style={s.card}><Text style={s.sub}>تنبيه: تغيير رئيس القسم أو مدير الإدارة يحدّث المسؤول المباشر المحسوب في عرض الهيكل التنظيمي. لا يتم تعديل مسارات الموافقات القديمة تلقائيًا في هذه المرحلة.</Text><Btn title="العودة إلى الرئيسية" secondary onPress={()=>setScreen("dashboard")}/></View>
     </ScrollView>}
 
     {screen==="workflow" && systemAdmin && <ScrollView contentContainerStyle={[s.container,{paddingBottom:105}]}>

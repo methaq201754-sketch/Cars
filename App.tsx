@@ -78,7 +78,7 @@ const branchCodeOf = (r:any) => String(pick(r,["branch_code","code"]));
 const branchNameOf = (r:any) => String(pick(r,["branch_name","name","branch"]));
 
 export default function App() {
-  const [screen,setScreen] = useState<"login"|"dashboard"|"home"|"employee"|"survey"|"result"|"admin"|"workflow"|"employees"|"module"|"surveyHub"|"settings"|"notifications"|"employeeRequests"|"employeeRequestsHub"|"assetRequest"|"performanceHub"|"performanceTask"|"performanceResults"|"performanceFormsAdmin"|"orgStructure">("login");
+  const [screen,setScreen] = useState<"login"|"dashboard"|"home"|"employee"|"survey"|"result"|"admin"|"workflow"|"employees"|"module"|"surveyHub"|"settings"|"notifications"|"employeeRequests"|"employeeRequestsHub"|"assetRequest"|"performanceHub"|"performanceTask"|"performanceResults"|"performanceFormsAdmin"|"performanceCyclesAdmin"|"performanceReportsAdmin"|"orgStructure">("login");
   const [employeeNo,setEmployeeNo] = useState("");
   const [password,setPassword] = useState("");
   const [employee,setEmployee] = useState<Employee|null>(null);
@@ -146,6 +146,17 @@ export default function App() {
   const [performanceCycleName,setPerformanceCycleName] = useState("");
   const [performanceStartDate,setPerformanceStartDate] = useState("");
   const [performanceEndDate,setPerformanceEndDate] = useState("");
+  const [performanceCycleStatus,setPerformanceCycleStatus] = useState<any>(null);
+  const [performanceResultDetails,setPerformanceResultDetails] = useState<any[]>([]);
+  const [performanceCycles,setPerformanceCycles] = useState<any[]>([]);
+  const [selectedAdminCycleId,setSelectedAdminCycleId] = useState("");
+  const [cycleEditStart,setCycleEditStart] = useState("");
+  const [cycleEditEnd,setCycleEditEnd] = useState("");
+  const [adminCycleSummary,setAdminCycleSummary] = useState<any>(null);
+  const [adminCycleUnits,setAdminCycleUnits] = useState<any[]>([]);
+  const [adminCycleEmployees,setAdminCycleEmployees] = useState<any[]>([]);
+  const [adminCycleEvaluators,setAdminCycleEvaluators] = useState<any[]>([]);
+  const [adminReportTab,setAdminReportTab] = useState<"SUMMARY"|"UNITS"|"EMPLOYEES"|"EVALUATORS">("SUMMARY");
   const [formAdminUnits,setFormAdminUnits] = useState<any[]>([]);
   const [formAdminEmployees,setFormAdminEmployees] = useState<any[]>([]);
   const [formAdminIndividual,setFormAdminIndividual] = useState<any[]>([]);
@@ -1374,15 +1385,26 @@ export default function App() {
   const openPerformance=async()=>{
     setBusy(true);
     try{
-      const [tasksRes,resultsRes]=await Promise.all([
+      const [tasksRes,resultsRes,statusRes,detailsRes]=await Promise.all([
         supabase.rpc("get_my_performance_tasks"),
-        supabase.rpc("get_my_performance_results")
+        supabase.rpc("get_my_performance_results"),
+        supabase.rpc("get_my_performance_cycle_status"),
+        supabase.rpc("get_my_performance_result_details")
       ]);
       if(tasksRes.error) throw tasksRes.error;
       if(resultsRes.error) throw resultsRes.error;
+      if(statusRes.error) throw statusRes.error;
+      if(detailsRes.error) throw detailsRes.error;
       setPerformanceTasks(normalizePerformanceRows(tasksRes.data));
       setPerformanceResults(normalizePerformanceRows(resultsRes.data));
-      setSelectedPerformanceTask(null);setPerformanceAnswers({});setScreen("performanceHub");
+      setPerformanceCycleStatus(normalizePerformanceRows(statusRes.data)[0]||null);
+      setPerformanceResultDetails(normalizePerformanceRows(detailsRes.data));
+      setSelectedPerformanceTask(null);setPerformanceAnswers({});
+      if(systemAdmin){
+        const cycles=await loadPerformanceCycles();
+        setSelectedAdminCycleId(cycles.find((c:any)=>c.status==="OPEN")?.id||cycles[0]?.id||"");
+      }
+      setScreen("performanceHub");
     }catch(e:any){Alert.alert("تعذر تحميل تقييمات الأداء",errText(e));}
     finally{setBusy(false);}
   };
@@ -1474,6 +1496,166 @@ export default function App() {
       {text:"تراجع",style:"cancel"},{text:"إيقاف القاعدة",style:"destructive",onPress:async()=>{setBusy(true);try{const actor=await getFormAdminActor();const {error}=await supabase.from("performance_form_assignment_rules").update({is_active:false,updated_by:actor}).eq("id",rule.id);if(error)throw error;await loadPerformanceFormAdmin();}catch(e:any){Alert.alert("تعذر الإيقاف",errText(e));}finally{setBusy(false);}}}
     ]);
   };
+  const loadPerformanceCycles = async () => {
+    if(!systemAdmin) throw new Error("هذه الشاشة متاحة لمسؤول النظام فقط.");
+    const {data,error}=await supabase.rpc("get_performance_cycles_admin");
+    if(error) throw error;
+    const rows=normalizePerformanceRows(data).map((c:any)=>({
+      ...c,
+      id:pick(c,["id","cycle_id"]),
+      status:pick(c,["status","cycle_status"]),
+      cycle_name:c.cycle_name,
+      evaluation_type:c.evaluation_type
+    }));
+    setPerformanceCycles(rows);
+    if(!selectedAdminCycleId && rows.length) setSelectedAdminCycleId(rows.find((c:any)=>c.status==="OPEN")?.id||rows[0].id);
+    return rows;
+  };
+  const openPerformanceCyclesAdmin = async () => {
+    if(!systemAdmin){Alert.alert("غير مصرح","إدارة الدورات متاحة لمسؤول النظام فقط.");return;}
+    setBusy(true);
+    try{
+      const rows=await loadPerformanceCycles();
+      const chosen=rows.find((c:any)=>c.status==="OPEN")||rows[0];
+      if(chosen){setSelectedAdminCycleId(chosen.id);setCycleEditStart(formatDateOnly(chosen.start_date));setCycleEditEnd(formatDateOnly(chosen.end_date));}
+      setScreen("performanceCyclesAdmin");
+    }catch(e:any){Alert.alert("تعذر تحميل الدورات",errText(e));}
+    finally{setBusy(false);}
+  };
+  const selectAdminCycle = (cycle:any) => {
+    setSelectedAdminCycleId(cycle.id);
+    setCycleEditStart(formatDateOnly(cycle.start_date));
+    setCycleEditEnd(formatDateOnly(cycle.end_date));
+  };
+  const savePerformanceCycleDates = async () => {
+    if(!systemAdmin || !selectedAdminCycleId) return;
+    const start=dateInputToIso(cycleEditStart),end=dateInputToIso(cycleEditEnd,true);
+    if(!start||!end){Alert.alert("صيغة التاريخ","اكتب التاريخ بصيغة يوم/شهر/سنة.");return;}
+    if(new Date(end)<new Date(start)){Alert.alert("تاريخ غير صحيح","تاريخ النهاية يجب أن يكون بعد تاريخ البداية.");return;}
+    Alert.alert("تأكيد تعديل الفترة","سيتم تعديل تاريخ بداية ونهاية الدورة المحددة فقط، دون إعادة توزيع التكليفات.",[
+      {text:"تراجع",style:"cancel"},
+      {text:"حفظ التواريخ",onPress:async()=>{
+        setBusy(true);
+        try{
+          const {error}=await supabase.rpc("update_performance_cycle_admin",{
+            p_cycle_id:selectedAdminCycleId,
+            p_start_date:start.slice(0,10),
+            p_end_date:end.slice(0,10),
+            p_close:false
+          });
+          if(error) throw error;
+          await loadPerformanceCycles();
+          Alert.alert("تم التحديث","تم تعديل فترة الدورة. لم تتغير التكليفات.");
+        }catch(e:any){Alert.alert("تعذر تعديل الدورة",errText(e));}
+        finally{setBusy(false);}
+      }}
+    ]);
+  };
+  const closePerformanceCycle = async (cycle:any) => {
+    if(!systemAdmin || !cycle?.id) return;
+    if(cycle.status==="CLOSED"){Alert.alert("الدورة مغلقة","هذه الدورة مغلقة بالفعل.");return;}
+    Alert.alert("تأكيد إغلاق الدورة","سيتم إغلاق الدورة ومنع إرسال تقييمات جديدة فيها. لن تُحذف الدورة أو نتائجها، ولن تُعاد فتحها تلقائيًا.",[
+      {text:"تراجع",style:"cancel"},
+      {text:"إغلاق الدورة",style:"destructive",onPress:async()=>{
+        setBusy(true);
+        try{
+          const {error}=await supabase.rpc("update_performance_cycle_admin",{
+            p_cycle_id:cycle.id,
+            p_start_date:String(cycle.start_date).slice(0,10),
+            p_end_date:String(cycle.end_date).slice(0,10),
+            p_close:true
+          });
+          if(error) throw error;
+          await loadPerformanceCycles();
+          Alert.alert("تم الإغلاق","تم إغلاق الدورة مع الاحتفاظ بجميع بياناتها.");
+        }catch(e:any){Alert.alert("تعذر إغلاق الدورة",errText(e));}
+        finally{setBusy(false);}
+      }}
+    ]);
+  };
+  const loadPerformanceAdminReports = async (cycleId:string) => {
+    if(!systemAdmin) throw new Error("هذه التقارير متاحة لمسؤول النظام فقط.");
+    if(!cycleId) throw new Error("اختر دورة تقييم أولاً.");
+    setBusy(true);
+    try{
+      const [summary,units,employees,evaluators]=await Promise.all([
+        supabase.rpc("get_performance_cycle_admin_summary",{p_cycle_id:cycleId}),
+        supabase.rpc("get_performance_cycle_admin_unit_report",{p_cycle_id:cycleId}),
+        supabase.rpc("get_performance_cycle_admin_report",{p_cycle_id:cycleId}),
+        supabase.rpc("get_performance_cycle_admin_evaluator_details",{p_cycle_id:cycleId})
+      ]);
+      for(const r of [summary,units,employees,evaluators]) if(r.error) throw r.error;
+      setAdminCycleSummary(normalizePerformanceRows(summary.data)[0]||null);
+      setAdminCycleUnits(normalizePerformanceRows(units.data));
+      setAdminCycleEmployees(normalizePerformanceRows(employees.data));
+      setAdminCycleEvaluators(normalizePerformanceRows(evaluators.data));
+      setAdminReportTab("SUMMARY");
+      setScreen("performanceReportsAdmin");
+    }catch(e:any){Alert.alert("تعذر تحميل تقارير الدورة",errText(e));}
+    finally{setBusy(false);}
+  };
+  const exportPerformanceRows = async (rows:any[],columns:[string,string][],filename:string) => {
+    if(!rows.length){Alert.alert("لا توجد بيانات","لا توجد بيانات لتصديرها في هذا التقرير.");return;}
+    try{
+      const header=columns.map(x=>escapeCsv(x[1])).join(",");
+      const body=rows.map(row=>columns.map(([key])=>{
+        const value=key.split(".").reduce((v:any,k:string)=>v?.[k],row);
+        return escapeCsv(value&&typeof value==="object"?JSON.stringify(value):value);
+      }).join(","));
+      const csv="\uFEFF"+[header,...body].join("\r\n");
+      const path=(FileSystem.cacheDirectory||"")+`${filename}_${Date.now()}.csv`;
+      await FileSystem.writeAsStringAsync(path,csv,{encoding:FileSystem.EncodingType.UTF8});
+      if(await Sharing.isAvailableAsync()) await Sharing.shareAsync(path,{mimeType:"text/csv",dialogTitle:"تصدير تقرير تقييم الأداء"});
+      else Alert.alert("تم إنشاء الملف",path);
+    }catch(e:any){Alert.alert("تعذر تصدير التقرير",errText(e));}
+  };
+  const exportPerformanceCriteriaRows = async () => {
+    const rows=adminCycleEmployees.flatMap((e:any)=>asArray(e.criteria_details).map((c:any)=>({
+      employee_number:e.employee_number,
+      employee_name:e.employee_name,
+      administration_name:e.administration_name,
+      department_name:e.department_name,
+      target_form_type:e.target_form_type,
+      criterion_name:c.criterion_name,
+      weight:c.weight,
+      self_score:c.self_score,
+      manager_score:c.manager_score,
+      peer_score:c.peer_score,
+      subordinate_score:c.subordinate_score,
+      criterion_average:c.criterion_average,
+      total_score:e.total_score,
+      percentage:e.percentage
+    })));
+    await exportPerformanceRows(rows,[
+      ["employee_number","الرقم الوظيفي"],["employee_name","اسم الموظف"],
+      ["administration_name","الإدارة"],["department_name","القسم"],
+      ["target_form_type","نوع الاستمارة"],["criterion_name","المعيار"],
+      ["weight","الوزن"],["self_score","ذاتي"],["manager_score","المدير"],
+      ["peer_score","الزملاء"],["subordinate_score","المرؤوسون"],
+      ["criterion_average","متوسط المعيار"],["total_score","النتيجة الإجمالية"],
+      ["percentage","النسبة المئوية"]
+    ],"performance_criteria_details");
+  };
+  const exportPerformanceEvaluatorRows = async () => {
+    const rows=adminCycleEvaluators.flatMap((e:any)=>asArray(e.evaluators_details?.evaluators).map((v:any)=>({
+      target_employee_number:e.employee_number,
+      target_employee_name:e.employee_name,
+      evaluator_employee_number:v.employee_number,
+      evaluator_employee_name:v.employee_name,
+      evaluator_role:v.role,
+      assignment_status:v.status,
+      assigned_at:v.assigned_at,
+      submitted_at:v.submitted_at,
+      total_score:e.total_score
+    })));
+    await exportPerformanceRows(rows,[
+      ["target_employee_number","رقم الموظف المستهدف"],["target_employee_name","الموظف المستهدف"],
+      ["evaluator_employee_number","رقم المقيّم"],["evaluator_employee_name","اسم المقيّم"],
+      ["evaluator_role","دور المقيّم"],["assignment_status","حالة الإرسال"],
+      ["assigned_at","تاريخ الإسناد"],["submitted_at","تاريخ الإرسال"],
+      ["total_score","النتيجة الإجمالية"]
+    ],"performance_evaluator_rows");
+  };
   const openPerformanceTask=(task:any)=>{setSelectedPerformanceTask(task);setPerformanceAnswers({});setScreen("performanceTask");};
   const submitPerformanceTask=async()=>{
     if(!selectedPerformanceTask){return;}
@@ -1489,9 +1671,18 @@ export default function App() {
       const {error}=await supabase.rpc("submit_performance_evaluation",{p_assignment_id:assignmentId,p_answers:payload});
       if(error) throw error;
       Alert.alert("تم إرسال التقييم","تم حفظ تقييمك بنجاح.");
-      const {data,error:reloadError}=await supabase.rpc("get_my_performance_tasks");
-      if(reloadError) throw reloadError;
-      setPerformanceTasks(normalizePerformanceRows(data));setSelectedPerformanceTask(null);setPerformanceAnswers({});setScreen("performanceHub");
+      const [tasksReload,statusReload,resultsReload,detailsReload]=await Promise.all([
+        supabase.rpc("get_my_performance_tasks"),
+        supabase.rpc("get_my_performance_cycle_status"),
+        supabase.rpc("get_my_performance_results"),
+        supabase.rpc("get_my_performance_result_details")
+      ]);
+      for(const r of [tasksReload,statusReload,resultsReload,detailsReload]) if(r.error) throw r.error;
+      setPerformanceTasks(normalizePerformanceRows(tasksReload.data));
+      setPerformanceCycleStatus(normalizePerformanceRows(statusReload.data)[0]||null);
+      setPerformanceResults(normalizePerformanceRows(resultsReload.data));
+      setPerformanceResultDetails(normalizePerformanceRows(detailsReload.data));
+      setSelectedPerformanceTask(null);setPerformanceAnswers({});setScreen("performanceHub");
     }catch(e:any){Alert.alert("تعذر إرسال التقييم",errText(e));}
     finally{setBusy(false);}
   };
@@ -1512,6 +1703,9 @@ export default function App() {
           setPerformanceCycleName("");setPerformanceStartDate("");setPerformanceEndDate("");
           const [t,r]=await Promise.all([supabase.rpc("get_my_performance_tasks"),supabase.rpc("get_my_performance_results")]);
           if(!t.error)setPerformanceTasks(normalizePerformanceRows(t.data));if(!r.error)setPerformanceResults(normalizePerformanceRows(r.data));
+const refreshedCycles=await loadPerformanceCycles();
+          const activeCycle=refreshedCycles.find((c:any)=>c.status==="OPEN");
+          if(activeCycle) setSelectedAdminCycleId(activeCycle.id);
         }catch(e:any){Alert.alert("تعذر إنشاء الدورة",errText(e));}
         finally{setBusy(false);}
       }}
@@ -1555,7 +1749,6 @@ export default function App() {
         {(systemAdmin||permissions.REPORTS_VIEW)&&<MainSectionCard icon="analytics-outline" title="التقارير والمؤشرات" text="متابعة المؤشرات والتقارير الإحصائية." onPress={()=>openModule("reports")}/>}
         {systemAdmin&&<MainSectionCard icon="git-network-outline" title="مسارات الموافقات" text="إعداد المدير المباشر ومسؤولي المراحل حسب الفرع." onPress={openWorkflowManagement}/>}
         {orgStructureAdmin&&<MainSectionCard icon="business-outline" title="الهيكل التنظيمي" text="إدارة الإدارات والأقسام، تعيين المديرين ورؤساء الأقسام، وربط الموظفين بوحداتهم." onPress={openOrgStructure}/>}
-        {isPerformanceFormAdmin&&<MainSectionCard icon="options-outline" title="إدارة تصنيف استمارات الأداء" text="إسناد استمارات الأداء للموظفين والمجموعات والأقسام والإدارات ومراجعة سجل التغييرات." onPress={openPerformanceFormAdmin}/>}
       </View>}
       <View style={s.homeList}>
         <MainSectionCard icon="log-out-outline" title="تسجيل الخروج" text="إنهاء الجلسة الحالية والعودة لشاشة الدخول." onPress={logout}/>
@@ -1586,7 +1779,17 @@ export default function App() {
     {screen==="performanceHub" && <ScrollView contentContainerStyle={[s.container,{paddingBottom:105}]}>
       <View style={s.screenTopBar}><Pressable onPress={()=>setScreen("dashboard")} style={s.backCircle}><Ionicons name="arrow-forward" size={25} color={C.text}/></Pressable><Text style={s.screenTopTitle}>تقييمات الأداء</Text><View style={{width:42}}/></View>
       <View style={s.welcomeMini}><Text style={s.welcomeMiniTitle}>{employee?.employee_name||"—"}</Text><Text style={s.welcomeMiniSub}>الرقم الوظيفي: {employee?.employee_number||"—"}</Text></View>
+      {systemAdmin&&<View style={s.card}><Text style={s.title}>إدارة تقييم الأداء</Text><Text style={s.sub}>إدارة دورات التقييم ومراجعة نتائج الموظفين والإدارات والأقسام وتفاصيل المقيمين.</Text><Btn title="إدارة دورات التقييم" onPress={openPerformanceCyclesAdmin}/><Btn title="تقارير ونتائج التقييم" secondary disabled={!selectedAdminCycleId} onPress={()=>loadPerformanceAdminReports(selectedAdminCycleId)}/></View>}
       {isPerformanceFormAdmin&&<View style={s.card}><Text style={s.title}>إدارة تصنيف استمارات الأداء</Text><Text style={s.sub}>لوحة خاصة بحساب 100766 لإسناد الاستمارات للأفراد والمجموعات والأقسام والإدارات ومراجعة سجل التغييرات.</Text><Btn title="فتح لوحة إدارة التصنيفات" onPress={openPerformanceFormAdmin}/></View>}
+      <View style={s.card}><Text style={s.title}>حالة تقييمك في الدورة الحالية</Text>
+        {performanceCycleStatus?<>
+          <Text style={s.sub}>{String(pick(performanceCycleStatus,["cycle_name"],"دورة التقييم"))} — {formatDateOnly(performanceCycleStatus.start_date)} إلى {formatDateOnly(performanceCycleStatus.end_date)}</Text>
+          <Text style={s.status}>نوع الدورة: {performanceTypeLabels[performanceCycleStatus.evaluation_type]||performanceCycleStatus.evaluation_type||"—"}</Text>
+          {!performanceCycleStatus.target_form_type?<Text style={[s.status,{color:C.orange,fontWeight:"900"}]}>لم يتم إسناد استمارة تقييم لك بعد. ستظهر مهامك بعد إسناد الاستمارة.</Text>:<Text style={s.status}>الاستمارة: {performanceFormTypeLabels[performanceCycleStatus.target_form_type]||performanceCycleStatus.target_form_type}</Text>}
+          {Object.entries(performanceCycleStatus.role_status||{}).map(([role,value]:any)=><View key={role} style={s.rowBetween}><Text style={s.status}>{performanceRoleLabels[role]||role}</Text><Text style={[s.status,{fontWeight:"900",color:value?.status==="COMPLETED"?C.success:C.primary}]}>{value?.status==="COMPLETED"?"تم":value?.status==="NOT_REQUIRED"?"غير مطلوب":value?.submitted>0?"قيد التنفيذ":"لم يكتمل"} ({value?.submitted||0}/{value?.total||0})</Text></View>)}
+          <Text style={[s.status,{fontWeight:"900",color:performanceCycleStatus.result_ready?C.success:C.muted}]}>{performanceCycleStatus.result_ready?"النتيجة النهائية جاهزة":"النتيجة النهائية لم تكتمل بعد"}</Text>
+        </>:<Text style={s.empty}>لا توجد دورة تقييم مفتوحة حاليًا.</Text>}
+      </View>
       <View style={s.card}><Text style={s.title}>مهام التقييم المسندة إليك</Text><Text style={s.sub}>اختر مهمة التقييم للإجابة عن المعايير. لا تظهر هوية المقيمين الآخرين.</Text>
         {performanceTasks.filter((t:any)=>!String(pick(t,["status","assignment_status"],"")).toUpperCase().includes("SUBMITTED")).map((task:any,index:number)=>{
           const type=String(pick(task,["evaluation_type","cycle_type","type"],""));
@@ -1599,7 +1802,7 @@ export default function App() {
             <Text style={[s.status,{color:C.primary,fontWeight:"900",marginTop:8}]}>فتح نموذج التقييم ←</Text>
           </Pressable>;
         })}
-        {!performanceTasks.length&&<Text style={s.empty}>لا توجد مهام تقييم مسندة إليك حاليًا.</Text>}
+        {!performanceTasks.length&&<Text style={s.empty}>{performanceCycleStatus&&!performanceCycleStatus.target_form_type?"لا توجد مهام لأن استمارة التقييم لم تُسند إليك بعد.": "لا توجد مهام تقييم مسندة إليك حاليًا."}</Text>}
       </View>
       <View style={s.card}><Text style={s.title}>نتائج تقييماتي</Text><Text style={s.sub}>تعرض النتائج الخاصة بك فقط، وفق ضوابط السرية والحد الأدنى للمشاركات.</Text>
         <Btn title="عرض النتائج المتاحة" secondary onPress={async()=>{setBusy(true);try{const {data,error}=await supabase.rpc("get_my_performance_results");if(error)throw error;setPerformanceResults(normalizePerformanceRows(data));setScreen("performanceResults");}catch(e:any){Alert.alert("تعذر تحميل النتائج",errText(e));}finally{setBusy(false);}}}/>
@@ -1614,6 +1817,84 @@ export default function App() {
       <Btn title="العودة إلى الرئيسية" secondary onPress={()=>setScreen("dashboard")}/>
     </ScrollView>}
 
+    {screen==="performanceCyclesAdmin" && systemAdmin && <ScrollView contentContainerStyle={[s.container,{paddingBottom:105}]} keyboardShouldPersistTaps="handled">
+      <View style={s.screenTopBar}><Pressable onPress={()=>setScreen("performanceHub")} style={s.backCircle}><Ionicons name="arrow-forward" size={25} color={C.text}/></Pressable><Text style={s.screenTopTitle}>إدارة دورات التقييم</Text><Pressable onPress={async()=>{setBusy(true);try{await loadPerformanceCycles();}catch(e:any){Alert.alert("تعذر التحديث",errText(e));}finally{setBusy(false);}}} style={s.backCircle}><Ionicons name="refresh" size={22} color={C.primary}/></Pressable></View>
+      <View style={s.card}><Text style={s.title}>الدورات المسجلة</Text><Text style={s.sub}>الدورة المفتوحة هي الدورة النشطة للمهام. إغلاق الدورة يمنع إرسال تقييمات جديدة ولا يحذف نتائجها.</Text>
+        {performanceCycles.map((cycle:any)=><Pressable key={cycle.id} onPress={()=>selectAdminCycle(cycle)} style={[s.responseCard,selectedAdminCycleId===cycle.id&&{borderColor:C.primary,borderWidth:2}]}>
+          <View style={s.rowBetween}><Text style={s.responseTitle}>{cycle.cycle_name}</Text><Text style={[s.status,{fontWeight:"900",color:cycle.status==="OPEN"?C.success:cycle.status==="CLOSED"?C.muted:C.orange}]}>{cycle.status==="OPEN"?"مفتوحة":cycle.status==="CLOSED"?"مغلقة":"مسودة"}</Text></View>
+          <Text style={s.status}>{performanceTypeLabels[cycle.evaluation_type]||cycle.evaluation_type}</Text>
+          <Text style={s.status}>الفترة: {formatDateOnly(cycle.start_date)} إلى {formatDateOnly(cycle.end_date)}</Text>
+          <Text style={[s.smallMuted,{marginTop:4}]}>{selectedAdminCycleId===cycle.id?"الدورة المحددة":"اضغط لاختيار هذه الدورة"}</Text>
+        </Pressable>)}
+        {!performanceCycles.length&&<Text style={s.empty}>لا توجد دورات مسجلة.</Text>}
+      </View>
+      {selectedAdminCycleId&&(()=>{const chosen=performanceCycles.find((c:any)=>c.id===selectedAdminCycleId);return chosen?<View style={s.card}>
+        <Text style={s.title}>إدارة الدورة المحددة: {chosen.cycle_name}</Text>
+        <Field label="تاريخ البداية (يوم/شهر/سنة)" value={cycleEditStart} onChangeText={setCycleEditStart} placeholder="01/01/2027"/>
+        <Field label="تاريخ النهاية (يوم/شهر/سنة)" value={cycleEditEnd} onChangeText={setCycleEditEnd} placeholder="31/12/2027"/>
+        <Btn title="حفظ تعديل فترة الدورة" disabled={busy} onPress={savePerformanceCycleDates}/>
+        <Btn title="فتح تقارير هذه الدورة" secondary disabled={busy} onPress={()=>loadPerformanceAdminReports(chosen.id)}/>
+        {chosen.status==="OPEN"&&<Btn title="إغلاق الدورة" secondary disabled={busy} onPress={()=>closePerformanceCycle(chosen)}/>}
+        {chosen.status==="CLOSED"&&<Text style={[s.status,{color:C.muted}]}>هذه الدورة مغلقة. لا يتم حذفها أو إعادة فتحها من هذه الشاشة.</Text>}
+      </View>:null;})()}
+      <View style={s.card}><Text style={s.title}>إنشاء دورة جديدة</Text><Text style={s.sub}>إنشاء الدورة الجديدة يغلق الدورة المفتوحة السابقة تلقائيًا وفق دالة قاعدة البيانات، مع الاحتفاظ بتاريخها وتقييماتها.</Text>
+        <Field label="اسم الدورة" value={performanceCycleName} onChangeText={setPerformanceCycleName} placeholder="مثال: تقييم الأداء السنوي 2028"/>
+        <Text style={s.label}>نوع التقييم</Text><View style={s.chips}>{([["ANNUAL","التقييم السنوي"],["IDEAL_EMPLOYEE","الموظف المثالي"],["UNKNOWN_SOLDIER","الجندي المجهول"],["WORKERS_NEW_EMPLOYEE","العمال والموظف الجديد"]] as any[]).map(([v,l])=><Pressable key={v} onPress={()=>setPerformanceType(v)} style={[s.chip,performanceType===v&&s.chipActive]}><Text style={[s.chipText,performanceType===v&&s.white]}>{l}</Text></Pressable>)}</View>
+        <Field label="تاريخ البداية (يوم/شهر/سنة)" value={performanceStartDate} onChangeText={setPerformanceStartDate} placeholder="01/01/2028"/>
+        <Field label="تاريخ النهاية (يوم/شهر/سنة)" value={performanceEndDate} onChangeText={setPerformanceEndDate} placeholder="31/12/2028"/>
+        <Btn title={busy?"جاري الإنشاء...":"إنشاء دورة جديدة" } disabled={busy} onPress={createPerformanceCycle}/>
+      </View>
+      <Btn title="العودة إلى تقييمات الأداء" secondary onPress={()=>setScreen("performanceHub")}/>
+    </ScrollView>}
+
+    {screen==="performanceReportsAdmin" && systemAdmin && <ScrollView contentContainerStyle={[s.container,{paddingBottom:105}]} keyboardShouldPersistTaps="handled">
+      <View style={s.screenTopBar}><Pressable onPress={()=>setScreen("performanceHub")} style={s.backCircle}><Ionicons name="arrow-forward" size={25} color={C.text}/></Pressable><Text style={s.screenTopTitle}>تقارير تقييم الأداء</Text><Pressable onPress={()=>loadPerformanceAdminReports(selectedAdminCycleId)} style={s.backCircle}><Ionicons name="refresh" size={22} color={C.primary}/></Pressable></View>
+      <View style={s.card}><Text style={s.title}>الدورة المحددة</Text>
+        {performanceCycles.map((c:any)=><Pressable key={c.id} onPress={()=>{setSelectedAdminCycleId(c.id);loadPerformanceAdminReports(c.id);}} style={[s.chip,selectedAdminCycleId===c.id&&s.chipActive]}><Text style={[s.chipText,selectedAdminCycleId===c.id&&s.white]}>{c.cycle_name} — {c.status==="OPEN"?"مفتوحة":"مغلقة"}</Text></Pressable>)}
+      </View>
+      <View style={s.card}><View style={{flexDirection:"row-reverse",flexWrap:"wrap",gap:7}}>{([["SUMMARY","ملخص الدورة"],["UNITS","الإدارات والأقسام"],["EMPLOYEES","نتائج الموظفين"],["EVALUATORS","المقيّمون"]] as any[]).map(([v,l])=><Pressable key={v} onPress={()=>setAdminReportTab(v)} style={[s.chip,adminReportTab===v&&s.chipActive]}><Text style={[s.chipText,adminReportTab===v&&s.white]}>{l}</Text></Pressable>)}</View></View>
+      {adminReportTab==="SUMMARY"&&<View style={s.card}>
+        <Text style={s.title}>ملخص الدورة</Text>
+        {adminCycleSummary?<>
+          <Text style={s.sub}>{adminCycleSummary.cycle_name} — {performanceTypeLabels[adminCycleSummary.evaluation_type]||adminCycleSummary.evaluation_type}</Text>
+          <Text style={s.status}>الفترة: {formatDateOnly(adminCycleSummary.start_date)} إلى {formatDateOnly(adminCycleSummary.end_date)}</Text>
+          <Text style={s.status}>حالة الدورة: {adminCycleSummary.cycle_status==="OPEN"?"مفتوحة":"مغلقة"}</Text>
+          <View style={s.rowBetween}><Text style={s.status}>إجمالي التقييمات</Text><Text style={s.responseTitle}>{adminCycleSummary.total_employees??adminCycleSummary.total_evaluations??0}</Text></View>
+          <View style={s.rowBetween}><Text style={s.status}>التقييمات المكتملة</Text><Text style={[s.responseTitle,{color:C.success}]}>{adminCycleSummary.completed_evaluations??0}</Text></View>
+          <View style={s.rowBetween}><Text style={s.status}>التقييمات غير المكتملة</Text><Text style={[s.responseTitle,{color:C.primary}]}>{adminCycleSummary.incomplete_evaluations??0}</Text></View>
+          <View style={s.rowBetween}><Text style={s.status}>نسبة الإنجاز</Text><Text style={s.responseTitle}>{Number(adminCycleSummary.completion_percentage||0).toFixed(2)}%</Text></View>
+          <View style={s.rowBetween}><Text style={s.status}>متوسط الدرجات</Text><Text style={s.responseTitle}>{adminCycleSummary.average_score==null?"—":Number(adminCycleSummary.average_score).toFixed(2)+" / 5"}</Text></View>
+          <View style={s.rowBetween}><Text style={s.status}>المتوسط المئوي</Text><Text style={s.responseTitle}>{adminCycleSummary.average_percentage==null?"—":Number(adminCycleSummary.average_percentage).toFixed(2)+"%"}</Text></View>
+          <Btn title="تصدير ملخص الدورة CSV" secondary onPress={()=>exportPerformanceRows([adminCycleSummary],[["cycle_name","اسم الدورة"],["evaluation_type","نوع التقييم"],["start_date","البداية"],["end_date","النهاية"],["cycle_status","الحالة"],["total_employees","إجمالي الموظفين/التقييمات"],["completed_evaluations","المكتمل"],["incomplete_evaluations","غير المكتمل"],["completion_percentage","نسبة الإنجاز"],["average_score","متوسط الدرجات"],["average_percentage","متوسط النسبة"]],"performance_cycle_summary")}/>
+        </>:<Text style={s.empty}>اختر دورة ثم حدّث التقارير.</Text>}
+      </View>}
+      {adminReportTab==="UNITS"&&<View style={s.card}><Text style={s.title}>تقرير الإدارات والأقسام</Text>{adminCycleUnits.map((r:any,i:number)=><View key={`${r.grouping_level}-${r.department_id||r.administration_id}-${i}`} style={s.responseCard}>
+        <Text style={s.responseTitle}>{r.grouping_level==="ADMINISTRATION"?"الإدارة: "+r.administration_name:"القسم: "+r.department_name}</Text>
+        <Text style={s.status}>إجمالي التقييمات: {r.total_evaluations} — مكتملة: {r.completed_evaluations} — غير مكتملة: {r.incomplete_evaluations}</Text>
+        <Text style={s.status}>الإنجاز: {Number(r.completion_percentage||0).toFixed(2)}% — المتوسط: {r.average_score==null?"—":Number(r.average_score).toFixed(2)+"/5"}</Text>
+      </View>)}<Btn title="تصدير تقرير الإدارات والأقسام CSV" secondary onPress={()=>exportPerformanceRows(adminCycleUnits,[["grouping_level","المستوى"],["administration_name","الإدارة"],["department_name","القسم"],["total_evaluations","إجمالي التقييمات"],["completed_evaluations","المكتملة"],["incomplete_evaluations","غير المكتملة"],["completion_percentage","نسبة الإنجاز"],["average_score","متوسط الدرجة"],["average_percentage","المتوسط المئوي"]],"performance_units_report")}/>{!adminCycleUnits.length&&<Text style={s.empty}>لا توجد بيانات لهذه الدورة.</Text>}</View>}
+      {adminReportTab==="EMPLOYEES"&&<View style={s.card}><Text style={s.title}>نتائج الموظفين المكتملة</Text>{adminCycleEmployees.map((r:any)=><View key={r.evaluation_id} style={s.responseCard}>
+        <Text style={s.responseTitle}>{r.employee_name} — {r.employee_number}</Text>
+        <Text style={s.status}>{r.administration_name||"دون إدارة"} / {r.department_name||"دون قسم"}</Text>
+        <Text style={s.status}>الاستمارة: {performanceFormTypeLabels[r.target_form_type]||r.target_form_type||"—"}</Text>
+        <Text style={[s.status,{fontWeight:"900"}]}>النتيجة: {Number(r.total_score||0).toFixed(2)} / 5 ({Number(r.percentage||0).toFixed(2)}%)</Text>
+        {asArray(r.criteria_details).map((c:any,i:number)=><View key={c.criterion_id||i} style={{paddingVertical:5,borderTopWidth:1,borderColor:C.border}}>
+          <Text style={s.status}>{c.criterion_name} — المتوسط: {c.criterion_average??"—"}</Text>
+          <Text style={s.smallMuted}>ذاتي: {c.self_score??"—"} | المدير: {c.manager_score??"—"} | الزملاء: {c.peer_score??"—"} | المرؤوسون: {c.subordinate_score??"—"}</Text>
+        </View>)}
+      </View>)}<Btn title="تصدير نتائج الموظفين CSV" secondary onPress={()=>exportPerformanceRows(adminCycleEmployees,[["employee_number","الرقم الوظيفي"],["employee_name","اسم الموظف"],["administration_name","الإدارة"],["department_name","القسم"],["target_form_type","نوع الاستمارة"],["total_score","النتيجة"],["percentage","النسبة"],["role_scores","درجات الأدوار"],["criteria_details","تفاصيل المعايير"],["completed_at","تاريخ الاكتمال"]],"performance_employee_report")}/><Btn title="تصدير تفاصيل درجات المعايير CSV" secondary onPress={exportPerformanceCriteriaRows}/>{!adminCycleEmployees.length&&<Text style={s.empty}>لا توجد تقييمات مكتملة مستوفية لشروط النتيجة.</Text>}</View>}
+      {adminReportTab==="EVALUATORS"&&<View style={s.card}><Text style={s.title}>تفاصيل المقيمين</Text>{adminCycleEvaluators.map((r:any)=><View key={r.evaluation_id} style={s.responseCard}>
+        <Text style={s.responseTitle}>{r.employee_name} — {r.employee_number}</Text>
+        <Text style={s.status}>النتيجة: {Number(r.total_score||0).toFixed(2)} / 5</Text>
+        {asArray(r.evaluators_details?.evaluators).map((ev:any,i:number)=><View key={`${ev.employee_id||i}-${ev.role}`} style={{paddingVertical:5,borderTopWidth:1,borderColor:C.border}}>
+          <Text style={s.status}>{performanceRoleLabels[ev.role]||ev.role}: {ev.employee_name||"غير متاح"} {ev.employee_number?`(${ev.employee_number})`:""}</Text>
+          <Text style={s.smallMuted}>الحالة: {ev.status==="SUBMITTED"?"تم الإرسال":"قيد الانتظار"} — تاريخ الإرسال: {formatDateOnly(ev.submitted_at)}</Text>
+        </View>)}
+        <Text style={s.smallMuted}>ملخص الأدوار: {JSON.stringify(r.evaluators_details?.roles||{})}</Text>
+      </View>)}<Btn title="تصدير تفاصيل المقيمين CSV" secondary onPress={()=>exportPerformanceRows(adminCycleEvaluators,[["employee_number","الرقم الوظيفي"],["employee_name","الموظف المستهدف"],["total_score","النتيجة"],["evaluators_details","تفاصيل المقيمين والأدوار"],["completed_at","تاريخ الاكتمال"]],"performance_evaluators_report")}/><Btn title="تصدير سجل كل مقيّم CSV" secondary onPress={exportPerformanceEvaluatorRows}/>{!adminCycleEvaluators.length&&<Text style={s.empty}>لا توجد بيانات مقيمين لتقييمات مكتملة.</Text>}</View>}
+      <Btn title="إدارة الدورات" secondary onPress={()=>setScreen("performanceCyclesAdmin")}/><Btn title="العودة إلى تقييمات الأداء" secondary onPress={()=>setScreen("performanceHub")}/>
+    </ScrollView>}
+
     {screen==="performanceFormsAdmin" && isPerformanceFormAdmin && <ScrollView contentContainerStyle={[s.container,{paddingBottom:105}]} keyboardShouldPersistTaps="handled">
       <View style={s.screenTopBar}><Pressable onPress={()=>setScreen("performanceHub")} style={s.backCircle}><Ionicons name="arrow-forward" size={25} color={C.text}/></Pressable><Text style={s.screenTopTitle}>إدارة تصنيف الاستمارات</Text><Pressable onPress={async()=>{setBusy(true);try{await loadPerformanceFormAdmin();}catch(e:any){Alert.alert("تعذر التحديث",errText(e));}finally{setBusy(false);}}} style={s.backCircle}><Ionicons name="refresh" size={22} color={C.primary}/></Pressable></View>
       <View style={s.hero}><Text style={s.heroTitle}>لوحة مسؤول تصنيف الاستمارات</Text><Text style={s.heroSub}>حساب المسؤول: 100766 — الأولوية: فردي ثم مجموعة ثم قسم ثم إدارة</Text></View>
@@ -1623,11 +1904,11 @@ export default function App() {
           <Text style={[s.label,{marginTop:16}]}>نوع الاستمارة</Text><View style={s.chips}>{formTypeOptions.map(([v,l])=><Pressable key={v} onPress={()=>setFormAdminFormType(v)} style={[s.chip,formAdminFormType===v&&s.chipActive]}><Text style={[s.chipText,formAdminFormType===v&&s.white]}>{l}</Text></Pressable>)}</View>
         </View>
         {(formAdminScope==="INDIVIDUAL"||formAdminScope==="GROUP")&&<View style={s.card}><Text style={s.title}>{formAdminScope==="INDIVIDUAL"?"اختيار الموظف":"اختيار موظفي المجموعة"}</Text><Field label="بحث بالاسم أو الرقم الوظيفي" value={formAdminScope==="INDIVIDUAL"?formAdminEmployeeSearch:formAdminGroupSearch} onChangeText={formAdminScope==="INDIVIDUAL"?setFormAdminEmployeeSearch:setFormAdminGroupSearch} placeholder="اكتب الاسم أو الرقم الوظيفي"/>
-          <View style={s.bulkEmployeeList}>{formAdminEmployees.filter((e:any)=>{const q=(formAdminScope==="INDIVIDUAL"?formAdminEmployeeSearch:formAdminGroupSearch).trim().toLowerCase();return !q||String(e.employee_number).toLowerCase().includes(q)||String(e.employee_name).toLowerCase().includes(q);}).slice(0,100).map((e:any)=>{const chosen=formAdminScope==="INDIVIDUAL"?formAdminSelectedEmployee?.id===e.id:formAdminSelectedEmployees.includes(e.id);return <Pressable key={e.id} onPress={()=>formAdminScope==="INDIVIDUAL"?setFormAdminSelectedEmployee(e):setFormAdminSelectedEmployees(old=>chosen?old.filter(x=>x!==e.id):[...old,e.id])} style={s.bulkEmployeeRow}><View style={[s.checkboxBox,chosen&&s.checkboxBoxActive]}>{chosen&&<Text style={s.checkboxMark}>✓</Text>}</View><View style={{flex:1}}><Text style={s.responseTitle}>{e.employee_name}</Text><Text style={s.smallMuted}>{e.employee_number}</Text></View></Pressable>;})}</View>
+          <ScrollView style={s.bulkEmployeeList} nestedScrollEnabled keyboardShouldPersistTaps="handled">{formAdminEmployees.filter((e:any)=>{const q=(formAdminScope==="INDIVIDUAL"?formAdminEmployeeSearch:formAdminGroupSearch).trim().toLowerCase();return !q||String(e.employee_number).toLowerCase().includes(q)||String(e.employee_name).toLowerCase().includes(q);}).map((e:any)=>{const chosen=formAdminScope==="INDIVIDUAL"?formAdminSelectedEmployee?.id===e.id:formAdminSelectedEmployees.includes(e.id);return <Pressable key={e.id} onPress={()=>formAdminScope==="INDIVIDUAL"?setFormAdminSelectedEmployee(e):setFormAdminSelectedEmployees(old=>chosen?old.filter(x=>x!==e.id):[...old,e.id])} style={s.bulkEmployeeRow}><View style={[s.checkboxBox,chosen&&s.checkboxBoxActive]}>{chosen&&<Text style={s.checkboxMark}>✓</Text>}</View><View style={{flex:1}}><Text style={s.responseTitle}>{e.employee_name}</Text><Text style={s.smallMuted}>{e.employee_number}</Text></View></Pressable>;})}</ScrollView>
           {formAdminScope==="INDIVIDUAL"&&formAdminSelectedEmployee&&<><Text style={s.status}>الموظف المحدد: {formAdminSelectedEmployee.employee_name} — {formAdminSelectedEmployee.employee_number}</Text><Btn title={busy?"جاري الحفظ...":"حفظ تصنيف الموظف"} disabled={busy} onPress={saveIndividualFormAssignment}/></>}
           {formAdminScope==="GROUP"&&<><Text style={s.status}>عدد الموظفين المحددين: {formAdminSelectedEmployees.length}</Text><Field label="اسم المجموعة" value={formAdminBatchName} onChangeText={setFormAdminBatchName} placeholder="مثال: المجموعة الإدارية"/><Btn title={busy?"جاري إنشاء المجموعة...":"إنشاء المجموعة وإسناد الاستمارة"} disabled={busy||!formAdminSelectedEmployees.length} onPress={saveFormGroup}/></>}
         </View>}
-        {(formAdminScope==="DEPARTMENT"||formAdminScope==="ADMINISTRATION")&&<View style={s.card}><Text style={s.title}>اختيار {formAdminScope==="DEPARTMENT"?"القسم":"الإدارة"}</Text><View style={s.bulkEmployeeList}>{formAdminUnits.filter((u:any)=>u.unit_type===formAdminScope).map((u:any)=><Pressable key={u.id} onPress={()=>setFormAdminSelectedUnit(u)} style={[s.bulkEmployeeRow,formAdminSelectedUnit?.id===u.id&&{backgroundColor:C.pale}]}><View style={[s.checkboxBox,formAdminSelectedUnit?.id===u.id&&s.checkboxBoxActive]}>{formAdminSelectedUnit?.id===u.id&&<Text style={s.checkboxMark}>✓</Text>}</View><Text style={[s.responseTitle,{flex:1}]}>{u.unit_name}</Text></Pressable>)}</View>{formAdminSelectedUnit&&<Text style={s.status}>الوحدة المحددة: {formAdminSelectedUnit.unit_name}</Text>}<Btn title={busy?"جاري الحفظ...":"حفظ تصنيف الوحدة"} disabled={busy||!formAdminSelectedUnit} onPress={saveFormUnitRule}/></View>}
+        {(formAdminScope==="DEPARTMENT"||formAdminScope==="ADMINISTRATION")&&<View style={s.card}><Text style={s.title}>اختيار {formAdminScope==="DEPARTMENT"?"القسم":"الإدارة"}</Text><ScrollView style={s.bulkEmployeeList} nestedScrollEnabled keyboardShouldPersistTaps="handled">{formAdminUnits.filter((u:any)=>u.unit_type===formAdminScope).map((u:any)=><Pressable key={u.id} onPress={()=>setFormAdminSelectedUnit(u)} style={[s.bulkEmployeeRow,formAdminSelectedUnit?.id===u.id&&{backgroundColor:C.pale}]}><View style={[s.checkboxBox,formAdminSelectedUnit?.id===u.id&&s.checkboxBoxActive]}>{formAdminSelectedUnit?.id===u.id&&<Text style={s.checkboxMark}>✓</Text>}</View><Text style={[s.responseTitle,{flex:1}]}>{u.unit_name}</Text></Pressable>)}</ScrollView>{formAdminSelectedUnit&&<Text style={s.status}>الوحدة المحددة: {formAdminSelectedUnit.unit_name}</Text>}<Btn title={busy?"جاري الحفظ...":"حفظ تصنيف الوحدة"} disabled={busy||!formAdminSelectedUnit} onPress={saveFormUnitRule}/></View>}
       </>}
       {formAdminTab==="CURRENT"&&<>
         <View style={s.card}><Text style={s.title}>التخصيصات الفردية</Text>{formAdminIndividual.map((a:any)=><View key={a.employee_id} style={s.responseCard}><Text style={s.responseTitle}>{formAdminEmployeeName(a.employee_id)}</Text><Text style={s.status}>الاستمارة: {formTypeOptions.find(x=>x[0]===a.form_type)?.[1]||a.form_type}</Text><Btn title="إلغاء التخصيص الفردي" secondary onPress={()=>removeIndividualFormAssignment(a.employee_id)}/></View>)}{!formAdminIndividual.length&&<Text style={s.empty}>لا توجد تخصيصات فردية.</Text>}</View>
@@ -1652,7 +1933,15 @@ export default function App() {
 
     {screen==="performanceResults" && <ScrollView contentContainerStyle={[s.container,{paddingBottom:105}]}>
       <View style={s.screenTopBar}><Pressable onPress={()=>setScreen("performanceHub")} style={s.backCircle}><Ionicons name="arrow-forward" size={25} color={C.text}/></Pressable><Text style={s.screenTopTitle}>نتائج تقييم الأداء</Text><View style={{width:42}}/></View>
-      {performanceResults.map((r:any,index:number)=><View key={String(pick(r,["result_id","evaluation_id","id"],index))} style={s.card}><Text style={s.title}>{performanceTypeLabels[String(pick(r,["evaluation_type","cycle_type"],""))]||String(pick(r,["cycle_name","evaluation_name"],"نتيجة تقييم"))}</Text><Text style={s.sub}>النتيجة الإجمالية: {Number(pick(r,["total_score","overall_score","score"],0)).toFixed(2)} من 5</Text></View>)}
+      {performanceResults.map((r:any,index:number)=><View key={String(pick(r,["result_id","evaluation_id","id"],index))} style={s.card}><Text style={s.title}>{performanceTypeLabels[String(pick(r,["evaluation_type","cycle_type"],""))]||String(pick(r,["cycle_name","evaluation_name"],"نتيجة تقييم"))}</Text><Text style={s.sub}>النتيجة الإجمالية: {Number(pick(r,["total_score","overall_score","score"],0)).toFixed(2)} من 5</Text><Text style={s.status}>النسبة: {(Number(pick(r,["total_score","overall_score","score"],0))/5*100).toFixed(2)}%</Text></View>)}
+      {performanceResultDetails.length>0&&<View style={s.card}><Text style={s.title}>تفاصيل درجات المعايير</Text><Text style={s.sub}>النتيجة الإجمالية المعتمدة هي المتوسط المتساوي للأدوار. متوسط المعيار أدناه للعرض والتحليل فقط.</Text>
+        {performanceResultDetails.map((d:any,i:number)=><View key={`${d.cycle_id}-${d.criterion_id}-${i}`} style={s.responseCard}>
+          <Text style={s.responseTitle}>{d.cycle_name} — {d.criterion_name}</Text>
+          <Text style={s.status}>الوزن: {d.criterion_weight} | متوسط المعيار: {d.criterion_average??"—"}</Text>
+          <Text style={s.smallMuted}>ذاتي: {d.self_score??"—"} | المدير: {d.manager_score??"—"} | الزملاء: {d.peer_score??"—"} | المرؤوسون: {d.subordinate_score??"—"}</Text>
+          <Text style={s.status}>النتيجة الإجمالية: {Number(d.total_score||0).toFixed(2)} / 5 — {Number(d.percentage||0).toFixed(2)}%</Text>
+        </View>)}
+      </View>}
       {!performanceResults.length&&<View style={s.card}><Text style={s.empty}>لا توجد نتائج متاحة حاليًا. قد لا تكون المشاركات قد اكتملت بعد أو لم يتحقق الحد الأدنى للسرية.</Text></View>}
       <Btn title="رجوع" secondary onPress={()=>setScreen("performanceHub")}/>
     </ScrollView>}

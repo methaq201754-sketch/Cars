@@ -1353,6 +1353,7 @@ export default function App() {
 
   const performanceTypeLabels:any={ANNUAL:"التقييم السنوي",IDEAL_EMPLOYEE:"تقييم الموظف المثالي",UNKNOWN_SOLDIER:"تقييم الجندي المجهول",WORKERS_NEW_EMPLOYEE:"تقييم العمال والموظف الجديد"};
   const performanceRoleLabels:any={SELF:"التقييم الذاتي",MANAGER:"المدير المباشر",PEER:"زميل",SUBORDINATE:"مرؤوس"};
+  const performanceFormTypeLabels:any={LEADERSHIP_SUPERVISORY:"قيادية وإشرافية",SALES_MARKETING:"بيعية وتسويقية",ADMINISTRATIVE:"إدارية",NON_ADMINISTRATIVE:"غير إدارية"};
   const normalizePerformanceRows=(data:any)=>Array.isArray(data)?data:(Array.isArray(data?.tasks)?data.tasks:(Array.isArray(data?.results)?data.results:(data?[data]:[])));
   const openPerformance=async()=>{
     setBusy(true);
@@ -1374,6 +1375,16 @@ export default function App() {
     if(Array.isArray(raw)) return raw;
     if(typeof raw==="string"){try{const parsed=JSON.parse(raw);return Array.isArray(parsed)?parsed:[];}catch(_e){return [];}}
     return [];
+  };
+  const performanceFormType=(task:any)=>{
+    const direct=pick(task,["target_form_type","form_type"],null);
+    if(direct) return String(direct);
+    const criterion=performanceCriteria(task).find((item:any)=>pick(item,["target_form_type","form_type"],null));
+    return String(pick(criterion,["target_form_type","form_type"],""));
+  };
+  const performanceFormTypeLabel=(task:any)=>{
+    const code=performanceFormType(task);
+    return code?(performanceFormTypeLabels[code]||code):"غير محددة (تكليف سابق)";
   };
   const openPerformanceTask=(task:any)=>{setSelectedPerformanceTask(task);setPerformanceAnswers({});setScreen("performanceTask");};
   const submitPerformanceTask=async()=>{
@@ -1493,6 +1504,7 @@ export default function App() {
           return <Pressable key={String(pick(task,["assignment_id","id"],index))} style={s.surveyCard} onPress={()=>openPerformanceTask(task)}>
             <Text style={s.surveyTitle}>{performanceTypeLabels[type]||String(pick(task,["cycle_name","evaluation_name"],"تقييم أداء"))}</Text>
             <Text style={s.status}>الموظف المستهدف: {String(pick(task,["employee_name","target_employee_name"],"موظف"))}</Text>
+            <Text style={s.status}>فئة الاستمارة: {performanceFormTypeLabel(task)}</Text>
             <Text style={s.status}>نوع المشاركة: {performanceRoleLabels[role]||role||"مقيّم"}</Text>
             <Text style={[s.status,{color:C.primary,fontWeight:"900",marginTop:8}]}>فتح نموذج التقييم ←</Text>
           </Pressable>;
@@ -1514,7 +1526,7 @@ export default function App() {
 
     {screen==="performanceTask" && <ScrollView contentContainerStyle={[s.container,{paddingBottom:105}]}>
       <View style={s.screenTopBar}><Pressable onPress={()=>setScreen("performanceHub")} style={s.backCircle}><Ionicons name="arrow-forward" size={25} color={C.text}/></Pressable><Text style={s.screenTopTitle}>نموذج تقييم الأداء</Text><View style={{width:42}}/></View>
-      <View style={s.card}><Text style={s.title}>{performanceTypeLabels[String(pick(selectedPerformanceTask,["evaluation_type","cycle_type","type"],""))]||"تقييم الأداء"}</Text><Text style={s.sub}>تقييم الموظف: {String(pick(selectedPerformanceTask,["employee_name","target_employee_name"],"موظف"))}</Text><Text style={s.status}>دورك في التقييم: {performanceRoleLabels[String(pick(selectedPerformanceTask,["evaluator_role","role"],""))]||"مقيّم"}</Text></View>
+      <View style={s.card}><Text style={s.title}>{performanceTypeLabels[String(pick(selectedPerformanceTask,["evaluation_type","cycle_type","type"],""))]||"تقييم الأداء"}</Text><Text style={s.sub}>تقييم الموظف: {String(pick(selectedPerformanceTask,["employee_name","target_employee_name"],"موظف"))}</Text><Text style={s.status}>فئة الاستمارة: {performanceFormTypeLabel(selectedPerformanceTask)}</Text><Text style={s.status}>دورك في التقييم: {performanceRoleLabels[String(pick(selectedPerformanceTask,["evaluator_role","role"],""))]||"مقيّم"}</Text></View>
       {performanceCriteria(selectedPerformanceTask).map((criterion:any,index:number)=>{
         const id=String(pick(criterion,["criterion_id","id","criterionId"],index));
         const label=String(pick(criterion,["criterion_name","name","title","criterion_code"],`المعيار ${index+1}`));

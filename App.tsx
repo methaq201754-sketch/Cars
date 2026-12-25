@@ -78,7 +78,7 @@ const branchCodeOf = (r:any) => String(pick(r,["branch_code","code"]));
 const branchNameOf = (r:any) => String(pick(r,["branch_name","name","branch"]));
 
 export default function App() {
-  const [screen,setScreen] = useState<"login"|"dashboard"|"home"|"employee"|"survey"|"result"|"admin"|"workflow"|"employees"|"module"|"surveyHub"|"settings"|"notifications"|"employeeRequests"|"employeeRequestsHub"|"assetRequest"|"performanceHub"|"performanceTask"|"performanceResults"|"orgStructure">("login");
+  const [screen,setScreen] = useState<"login"|"dashboard"|"home"|"employee"|"survey"|"result"|"admin"|"workflow"|"employees"|"module"|"surveyHub"|"settings"|"notifications"|"employeeRequests"|"employeeRequestsHub"|"assetRequest"|"performanceHub"|"performanceTask"|"performanceResults"|"performanceFormsAdmin"|"orgStructure">("login");
   const [employeeNo,setEmployeeNo] = useState("");
   const [password,setPassword] = useState("");
   const [employee,setEmployee] = useState<Employee|null>(null);
@@ -146,6 +146,22 @@ export default function App() {
   const [performanceCycleName,setPerformanceCycleName] = useState("");
   const [performanceStartDate,setPerformanceStartDate] = useState("");
   const [performanceEndDate,setPerformanceEndDate] = useState("");
+  const [formAdminUnits,setFormAdminUnits] = useState<any[]>([]);
+  const [formAdminEmployees,setFormAdminEmployees] = useState<any[]>([]);
+  const [formAdminIndividual,setFormAdminIndividual] = useState<any[]>([]);
+  const [formAdminRules,setFormAdminRules] = useState<any[]>([]);
+  const [formAdminBatches,setFormAdminBatches] = useState<any[]>([]);
+  const [formAdminHistory,setFormAdminHistory] = useState<any[]>([]);
+  const [formAdminScope,setFormAdminScope] = useState<"INDIVIDUAL"|"GROUP"|"DEPARTMENT"|"ADMINISTRATION">("INDIVIDUAL");
+  const [formAdminFormType,setFormAdminFormType] = useState("ADMINISTRATIVE");
+  const [formAdminEmployeeSearch,setFormAdminEmployeeSearch] = useState("");
+  const [formAdminSelectedEmployee,setFormAdminSelectedEmployee] = useState<any>(null);
+  const [formAdminGroupSearch,setFormAdminGroupSearch] = useState("");
+  const [formAdminSelectedEmployees,setFormAdminSelectedEmployees] = useState<string[]>([]);
+  const [formAdminBatchName,setFormAdminBatchName] = useState("");
+  const [formAdminSelectedBatch,setFormAdminSelectedBatch] = useState<any>(null);
+  const [formAdminSelectedUnit,setFormAdminSelectedUnit] = useState<any>(null);
+  const [formAdminTab,setFormAdminTab] = useState<"ASSIGN"|"CURRENT"|"HISTORY">("ASSIGN");
 
   const [moduleRows,setModuleRows] = useState<any[]>([]);
   const [moduleLookups,setModuleLookups] = useState<any[]>([]);
@@ -1386,6 +1402,78 @@ export default function App() {
     const code=performanceFormType(task);
     return code?(performanceFormTypeLabels[code]||code):"غير محددة (تكليف سابق)";
   };
+  const isPerformanceFormAdmin = systemAdmin && String(employee?.employee_number||"") === "100766";
+  const formTypeOptions:any[]=[["LEADERSHIP_SUPERVISORY","قيادية وإشرافية"],["SALES_MARKETING","بيعية وتسويقية"],["ADMINISTRATIVE","إدارية"],["NON_ADMINISTRATIVE","غير إدارية"]];
+  const loadPerformanceFormAdmin = async () => {
+    if(!isPerformanceFormAdmin) throw new Error("لوحة تصنيف الاستمارات متاحة لحساب مسؤول النظام 100766 فقط.");
+    const [unitsRes,employeesRes,individualRes,rulesRes,batchesRes,historyRes]=await Promise.all([
+      supabase.from("org_structure_units").select("id,unit_code,unit_name,unit_type,parent_unit_id,is_active").eq("is_active",true).order("unit_name"),
+      supabase.from("employees").select("id,employee_number,employee_name,org_unit_id,is_active").eq("is_active",true).order("employee_number").limit(1000),
+      supabase.from("employee_performance_form_assignments").select("employee_id,form_type"),
+      supabase.from("performance_form_assignment_rules").select("id,scope_type,org_unit_id,form_type,is_active").eq("is_active",true),
+      supabase.from("performance_form_assignment_batches").select("id,batch_name,form_type,is_active").eq("is_active",true),
+      supabase.from("performance_form_assignment_history").select("*").order("changed_at",{ascending:false}).limit(100)
+    ]);
+    for(const r of [unitsRes,employeesRes,individualRes,rulesRes,batchesRes,historyRes]) if(r.error) throw r.error;
+    setFormAdminUnits(unitsRes.data||[]);setFormAdminEmployees(employeesRes.data||[]);setFormAdminIndividual(individualRes.data||[]);setFormAdminRules(rulesRes.data||[]);setFormAdminBatches(batchesRes.data||[]);setFormAdminHistory(historyRes.data||[]);
+    return true;
+  };
+  const openPerformanceFormAdmin = async () => {
+    if(!isPerformanceFormAdmin){Alert.alert("غير مصرح","هذه اللوحة مخصصة لحساب 100766 فقط.");return;}
+    setBusy(true);try{await loadPerformanceFormAdmin();setFormAdminTab("ASSIGN");setFormAdminScope("INDIVIDUAL");setFormAdminSelectedEmployee(null);setFormAdminSelectedEmployees([]);setFormAdminSelectedBatch(null);setFormAdminSelectedUnit(null);setScreen("performanceFormsAdmin");}catch(e:any){Alert.alert("تعذر فتح لوحة التصنيف",errText(e));}finally{setBusy(false);}
+  };
+  const formAdminEmployeeName=(id:string)=>{const e=formAdminEmployees.find((x:any)=>x.id===id);return e?`${e.employee_name} (${e.employee_number})`:id;};
+  const formAdminUnitName=(id:string)=>String(formAdminUnits.find((x:any)=>x.id===id)?.unit_name||id);
+  const getFormAdminActor=async()=>{const {data,error}=await supabase.auth.getUser();if(error)throw error;if(!data.user?.id)throw new Error("انتهت جلسة الدخول، يرجى تسجيل الدخول مجددًا.");return data.user.id;};
+  const saveIndividualFormAssignment=async()=>{
+    if(!isPerformanceFormAdmin||!formAdminSelectedEmployee){Alert.alert("بيانات ناقصة","اختر الموظف أولاً.");return;}
+    setBusy(true);try{
+      const actor=await getFormAdminActor();
+      const {error}=await supabase.from("employee_performance_form_assignments").upsert({employee_id:formAdminSelectedEmployee.id,form_type:formAdminFormType,assigned_by:actor,updated_by:actor},{onConflict:"employee_id"});
+      if(error)throw error;await loadPerformanceFormAdmin();Alert.alert("تم الحفظ","تم حفظ تصنيف الاستمارة للموظف. وله الأولوية على التصنيفات العامة.");
+    }catch(e:any){Alert.alert("تعذر حفظ التصنيف",errText(e));}finally{setBusy(false);}
+  };
+  const removeIndividualFormAssignment=async(employeeId:string)=>{
+    Alert.alert("تأكيد الإلغاء","سيتم حذف التخصيص الفردي، وسيعود الموظف إلى التصنيف الموروث من المجموعة أو القسم أو الإدارة.",[
+      {text:"تراجع",style:"cancel"},{text:"إلغاء التخصيص",style:"destructive",onPress:async()=>{setBusy(true);try{const {error}=await supabase.from("employee_performance_form_assignments").delete().eq("employee_id",employeeId);if(error)throw error;await loadPerformanceFormAdmin();}catch(e:any){Alert.alert("تعذر الإلغاء",errText(e));}finally{setBusy(false);}}}
+    ]);
+  };
+  const saveFormGroup=async()=>{
+    if(!isPerformanceFormAdmin||!formAdminSelectedEmployees.length){Alert.alert("بيانات ناقصة","حدد موظفًا واحدًا على الأقل للمجموعة.");return;}
+    setBusy(true);try{
+      const actor=await getFormAdminActor();
+      const name=formAdminBatchName.trim()||`مجموعة ${new Date().toLocaleDateString("ar-YE")}`;
+      const {data:batch,error:batchError}=await supabase.from("performance_form_assignment_batches").insert({batch_name:name,form_type:formAdminFormType,is_active:true,assigned_by:actor,updated_by:actor}).select("id").single();
+      if(batchError)throw batchError;
+      for(const employeeId of formAdminSelectedEmployees){
+        const {error:deactivateError}=await supabase.from("performance_form_assignment_batch_members").update({is_active:false,updated_by:actor}).eq("employee_id",employeeId).eq("is_active",true);
+        if(deactivateError)throw deactivateError;
+      }
+      const members=formAdminSelectedEmployees.map(employee_id=>({batch_id:batch.id,employee_id,is_active:true,assigned_by:actor,updated_by:actor}));
+      const {error:membersError}=await supabase.from("performance_form_assignment_batch_members").insert(members);
+      if(membersError)throw membersError;
+      setFormAdminSelectedEmployees([]);setFormAdminBatchName("");await loadPerformanceFormAdmin();Alert.alert("تم الحفظ",`تم إنشاء المجموعة وإسناد الاستمارة إلى ${members.length} موظفًا.`);
+    }catch(e:any){Alert.alert("تعذر إنشاء المجموعة",errText(e));}finally{setBusy(false);}
+  };
+  const updateFormGroup=async(batch:any,patch:any)=>{
+    if(!isPerformanceFormAdmin)return;setBusy(true);try{const actor=await getFormAdminActor();const {error}=await supabase.from("performance_form_assignment_batches").update({...patch,updated_by:actor}).eq("id",batch.id);if(error)throw error;await loadPerformanceFormAdmin();setFormAdminSelectedBatch(null);Alert.alert("تم التحديث","تم تحديث المجموعة.");}catch(e:any){Alert.alert("تعذر تحديث المجموعة",errText(e));}finally{setBusy(false);}
+  };
+  const saveFormUnitRule=async()=>{
+    if(!isPerformanceFormAdmin||!formAdminSelectedUnit){Alert.alert("بيانات ناقصة","اختر القسم أو الإدارة.");return;}
+    const scope=formAdminSelectedUnit.unit_type==="DEPARTMENT"?"DEPARTMENT":"ADMINISTRATION";
+    setBusy(true);try{
+      const actor=await getFormAdminActor();
+      const existing=formAdminRules.find((r:any)=>r.org_unit_id===formAdminSelectedUnit.id);
+      const payload={scope_type:scope,org_unit_id:formAdminSelectedUnit.id,form_type:formAdminFormType,is_active:true,assigned_by:actor,updated_by:actor};
+      const result=existing?await supabase.from("performance_form_assignment_rules").update({form_type:formAdminFormType,updated_by:actor}).eq("id",existing.id):await supabase.from("performance_form_assignment_rules").insert(payload);
+      if(result.error)throw result.error;await loadPerformanceFormAdmin();Alert.alert("تم الحفظ",`تم إسناد الاستمارة إلى ${formAdminSelectedUnit.unit_name}.`);
+    }catch(e:any){Alert.alert("تعذر حفظ قاعدة التصنيف",errText(e));}finally{setBusy(false);}
+  };
+  const deactivateFormUnitRule=async(rule:any)=>{
+    Alert.alert("تأكيد الإلغاء","سيتم إيقاف قاعدة التصنيف، وسيعود الموظفون إلى التصنيف الأعلى أولوية إن وجد.",[
+      {text:"تراجع",style:"cancel"},{text:"إيقاف القاعدة",style:"destructive",onPress:async()=>{setBusy(true);try{const actor=await getFormAdminActor();const {error}=await supabase.from("performance_form_assignment_rules").update({is_active:false,updated_by:actor}).eq("id",rule.id);if(error)throw error;await loadPerformanceFormAdmin();}catch(e:any){Alert.alert("تعذر الإيقاف",errText(e));}finally{setBusy(false);}}}
+    ]);
+  };
   const openPerformanceTask=(task:any)=>{setSelectedPerformanceTask(task);setPerformanceAnswers({});setScreen("performanceTask");};
   const submitPerformanceTask=async()=>{
     if(!selectedPerformanceTask){return;}
@@ -1467,6 +1555,7 @@ export default function App() {
         {(systemAdmin||permissions.REPORTS_VIEW)&&<MainSectionCard icon="analytics-outline" title="التقارير والمؤشرات" text="متابعة المؤشرات والتقارير الإحصائية." onPress={()=>openModule("reports")}/>}
         {systemAdmin&&<MainSectionCard icon="git-network-outline" title="مسارات الموافقات" text="إعداد المدير المباشر ومسؤولي المراحل حسب الفرع." onPress={openWorkflowManagement}/>}
         {orgStructureAdmin&&<MainSectionCard icon="business-outline" title="الهيكل التنظيمي" text="إدارة الإدارات والأقسام، تعيين المديرين ورؤساء الأقسام، وربط الموظفين بوحداتهم." onPress={openOrgStructure}/>}
+        {isPerformanceFormAdmin&&<MainSectionCard icon="options-outline" title="إدارة تصنيف استمارات الأداء" text="إسناد استمارات الأداء للموظفين والمجموعات والأقسام والإدارات ومراجعة سجل التغييرات." onPress={openPerformanceFormAdmin}/>}
       </View>}
       <View style={s.homeList}>
         <MainSectionCard icon="log-out-outline" title="تسجيل الخروج" text="إنهاء الجلسة الحالية والعودة لشاشة الدخول." onPress={logout}/>
@@ -1497,6 +1586,7 @@ export default function App() {
     {screen==="performanceHub" && <ScrollView contentContainerStyle={[s.container,{paddingBottom:105}]}>
       <View style={s.screenTopBar}><Pressable onPress={()=>setScreen("dashboard")} style={s.backCircle}><Ionicons name="arrow-forward" size={25} color={C.text}/></Pressable><Text style={s.screenTopTitle}>تقييمات الأداء</Text><View style={{width:42}}/></View>
       <View style={s.welcomeMini}><Text style={s.welcomeMiniTitle}>{employee?.employee_name||"—"}</Text><Text style={s.welcomeMiniSub}>الرقم الوظيفي: {employee?.employee_number||"—"}</Text></View>
+      {isPerformanceFormAdmin&&<View style={s.card}><Text style={s.title}>إدارة تصنيف استمارات الأداء</Text><Text style={s.sub}>لوحة خاصة بحساب 100766 لإسناد الاستمارات للأفراد والمجموعات والأقسام والإدارات ومراجعة سجل التغييرات.</Text><Btn title="فتح لوحة إدارة التصنيفات" onPress={openPerformanceFormAdmin}/></View>}
       <View style={s.card}><Text style={s.title}>مهام التقييم المسندة إليك</Text><Text style={s.sub}>اختر مهمة التقييم للإجابة عن المعايير. لا تظهر هوية المقيمين الآخرين.</Text>
         {performanceTasks.filter((t:any)=>!String(pick(t,["status","assignment_status"],"")).toUpperCase().includes("SUBMITTED")).map((task:any,index:number)=>{
           const type=String(pick(task,["evaluation_type","cycle_type","type"],""));
@@ -1522,6 +1612,30 @@ export default function App() {
         <Btn title={busy?"جاري الإنشاء...":"إنشاء دورة التقييم"} disabled={busy} onPress={createPerformanceCycle}/>
       </View>}
       <Btn title="العودة إلى الرئيسية" secondary onPress={()=>setScreen("dashboard")}/>
+    </ScrollView>}
+
+    {screen==="performanceFormsAdmin" && isPerformanceFormAdmin && <ScrollView contentContainerStyle={[s.container,{paddingBottom:105}]} keyboardShouldPersistTaps="handled">
+      <View style={s.screenTopBar}><Pressable onPress={()=>setScreen("performanceHub")} style={s.backCircle}><Ionicons name="arrow-forward" size={25} color={C.text}/></Pressable><Text style={s.screenTopTitle}>إدارة تصنيف الاستمارات</Text><Pressable onPress={async()=>{setBusy(true);try{await loadPerformanceFormAdmin();}catch(e:any){Alert.alert("تعذر التحديث",errText(e));}finally{setBusy(false);}}} style={s.backCircle}><Ionicons name="refresh" size={22} color={C.primary}/></Pressable></View>
+      <View style={s.hero}><Text style={s.heroTitle}>لوحة مسؤول تصنيف الاستمارات</Text><Text style={s.heroSub}>حساب المسؤول: 100766 — الأولوية: فردي ثم مجموعة ثم قسم ثم إدارة</Text></View>
+      <View style={s.card}><View style={{flexDirection:"row-reverse",flexWrap:"wrap",gap:7}}>{[["ASSIGN","إسناد جديد"],["CURRENT","التصنيفات الحالية"],["HISTORY","سجل التغييرات"]].map(([v,l]:any)=><Pressable key={v} onPress={()=>setFormAdminTab(v)} style={[s.chip,formAdminTab===v&&s.chipActive]}><Text style={[s.chipText,formAdminTab===v&&s.white]}>{l}</Text></Pressable>)}</View></View>
+      {formAdminTab==="ASSIGN"&&<>
+        <View style={s.card}><Text style={s.title}>نطاق الإسناد</Text><Text style={s.sub}>اختر مستوى الإسناد. سيطبّق النظام أولوية التصنيف المعتمدة تلقائيًا.</Text><View style={s.chips}>{[["INDIVIDUAL","موظف فردي"],["GROUP","مجموعة موظفين"],["DEPARTMENT","قسم كامل"],["ADMINISTRATION","إدارة كاملة"]].map(([v,l]:any)=><Pressable key={v} onPress={()=>{setFormAdminScope(v);setFormAdminSelectedEmployee(null);setFormAdminSelectedEmployees([]);setFormAdminSelectedUnit(null);}} style={[s.chip,formAdminScope===v&&s.chipActive]}><Text style={[s.chipText,formAdminScope===v&&s.white]}>{l}</Text></Pressable>)}</View>
+          <Text style={[s.label,{marginTop:16}]}>نوع الاستمارة</Text><View style={s.chips}>{formTypeOptions.map(([v,l])=><Pressable key={v} onPress={()=>setFormAdminFormType(v)} style={[s.chip,formAdminFormType===v&&s.chipActive]}><Text style={[s.chipText,formAdminFormType===v&&s.white]}>{l}</Text></Pressable>)}</View>
+        </View>
+        {(formAdminScope==="INDIVIDUAL"||formAdminScope==="GROUP")&&<View style={s.card}><Text style={s.title}>{formAdminScope==="INDIVIDUAL"?"اختيار الموظف":"اختيار موظفي المجموعة"}</Text><Field label="بحث بالاسم أو الرقم الوظيفي" value={formAdminScope==="INDIVIDUAL"?formAdminEmployeeSearch:formAdminGroupSearch} onChangeText={formAdminScope==="INDIVIDUAL"?setFormAdminEmployeeSearch:setFormAdminGroupSearch} placeholder="اكتب الاسم أو الرقم الوظيفي"/>
+          <View style={s.bulkEmployeeList}>{formAdminEmployees.filter((e:any)=>{const q=(formAdminScope==="INDIVIDUAL"?formAdminEmployeeSearch:formAdminGroupSearch).trim().toLowerCase();return !q||String(e.employee_number).toLowerCase().includes(q)||String(e.employee_name).toLowerCase().includes(q);}).slice(0,100).map((e:any)=>{const chosen=formAdminScope==="INDIVIDUAL"?formAdminSelectedEmployee?.id===e.id:formAdminSelectedEmployees.includes(e.id);return <Pressable key={e.id} onPress={()=>formAdminScope==="INDIVIDUAL"?setFormAdminSelectedEmployee(e):setFormAdminSelectedEmployees(old=>chosen?old.filter(x=>x!==e.id):[...old,e.id])} style={s.bulkEmployeeRow}><View style={[s.checkboxBox,chosen&&s.checkboxBoxActive]}>{chosen&&<Text style={s.checkboxMark}>✓</Text>}</View><View style={{flex:1}}><Text style={s.responseTitle}>{e.employee_name}</Text><Text style={s.smallMuted}>{e.employee_number}</Text></View></Pressable>;})}</View>
+          {formAdminScope==="INDIVIDUAL"&&formAdminSelectedEmployee&&<><Text style={s.status}>الموظف المحدد: {formAdminSelectedEmployee.employee_name} — {formAdminSelectedEmployee.employee_number}</Text><Btn title={busy?"جاري الحفظ...":"حفظ تصنيف الموظف"} disabled={busy} onPress={saveIndividualFormAssignment}/></>}
+          {formAdminScope==="GROUP"&&<><Text style={s.status}>عدد الموظفين المحددين: {formAdminSelectedEmployees.length}</Text><Field label="اسم المجموعة" value={formAdminBatchName} onChangeText={setFormAdminBatchName} placeholder="مثال: المجموعة الإدارية"/><Btn title={busy?"جاري إنشاء المجموعة...":"إنشاء المجموعة وإسناد الاستمارة"} disabled={busy||!formAdminSelectedEmployees.length} onPress={saveFormGroup}/></>}
+        </View>}
+        {(formAdminScope==="DEPARTMENT"||formAdminScope==="ADMINISTRATION")&&<View style={s.card}><Text style={s.title}>اختيار {formAdminScope==="DEPARTMENT"?"القسم":"الإدارة"}</Text><View style={s.bulkEmployeeList}>{formAdminUnits.filter((u:any)=>u.unit_type===formAdminScope).map((u:any)=><Pressable key={u.id} onPress={()=>setFormAdminSelectedUnit(u)} style={[s.bulkEmployeeRow,formAdminSelectedUnit?.id===u.id&&{backgroundColor:C.pale}]}><View style={[s.checkboxBox,formAdminSelectedUnit?.id===u.id&&s.checkboxBoxActive]}>{formAdminSelectedUnit?.id===u.id&&<Text style={s.checkboxMark}>✓</Text>}</View><Text style={[s.responseTitle,{flex:1}]}>{u.unit_name}</Text></Pressable>)}</View>{formAdminSelectedUnit&&<Text style={s.status}>الوحدة المحددة: {formAdminSelectedUnit.unit_name}</Text>}<Btn title={busy?"جاري الحفظ...":"حفظ تصنيف الوحدة"} disabled={busy||!formAdminSelectedUnit} onPress={saveFormUnitRule}/></View>}
+      </>}
+      {formAdminTab==="CURRENT"&&<>
+        <View style={s.card}><Text style={s.title}>التخصيصات الفردية</Text>{formAdminIndividual.map((a:any)=><View key={a.employee_id} style={s.responseCard}><Text style={s.responseTitle}>{formAdminEmployeeName(a.employee_id)}</Text><Text style={s.status}>الاستمارة: {formTypeOptions.find(x=>x[0]===a.form_type)?.[1]||a.form_type}</Text><Btn title="إلغاء التخصيص الفردي" secondary onPress={()=>removeIndividualFormAssignment(a.employee_id)}/></View>)}{!formAdminIndividual.length&&<Text style={s.empty}>لا توجد تخصيصات فردية.</Text>}</View>
+        <View style={s.card}><Text style={s.title}>قواعد الأقسام والإدارات</Text>{formAdminRules.map((r:any)=><View key={r.id} style={s.responseCard}><Text style={s.responseTitle}>{formAdminUnitName(r.org_unit_id)}</Text><Text style={s.status}>{r.scope_type==="DEPARTMENT"?"قسم":"إدارة"} — {formTypeOptions.find(x=>x[0]===r.form_type)?.[1]||r.form_type}</Text><Btn title="إيقاف القاعدة" secondary onPress={()=>deactivateFormUnitRule(r)}/></View>)}{!formAdminRules.length&&<Text style={s.empty}>لا توجد قواعد نشطة.</Text>}</View>
+        <View style={s.card}><Text style={s.title}>المجموعات النشطة</Text>{formAdminBatches.map((b:any)=><View key={b.id} style={s.responseCard}><Pressable onPress={()=>{setFormAdminSelectedBatch(formAdminSelectedBatch?.id===b.id?null:b);setFormAdminFormType(b.form_type);}}><Text style={s.responseTitle}>{b.batch_name}</Text><Text style={s.status}>الاستمارة: {formTypeOptions.find(x=>x[0]===b.form_type)?.[1]||b.form_type}</Text></Pressable>{formAdminSelectedBatch?.id===b.id&&<><Text style={s.label}>تعديل نوع الاستمارة</Text><View style={s.chips}>{formTypeOptions.map(([v,l])=><Pressable key={v} onPress={()=>setFormAdminFormType(v)} style={[s.chip,formAdminFormType===v&&s.chipActive]}><Text style={[s.chipText,formAdminFormType===v&&s.white]}>{l}</Text></Pressable>)}</View><Btn title="حفظ تعديل المجموعة" onPress={()=>updateFormGroup(b,{form_type:formAdminFormType})}/><Btn title="إيقاف المجموعة" secondary onPress={()=>updateFormGroup(b,{is_active:false})}/></>}</View>)}{!formAdminBatches.length&&<Text style={s.empty}>لا توجد مجموعات نشطة.</Text>}</View>
+      </>}
+      {formAdminTab==="HISTORY"&&<View style={s.card}><Text style={s.title}>سجل تغييرات تصنيف الاستمارات</Text><Text style={s.sub}>آخر 100 عملية مسجلة بواسطة سجلات التدقيق.</Text>{formAdminHistory.map((h:any)=><View key={h.id||`${h.entity_table}-${h.entity_id}-${h.changed_at}`} style={s.responseCard}><Text style={s.responseTitle}>{h.operation} — {h.entity_table}</Text><Text style={s.status}>التاريخ: {formatDateOnly(h.changed_at)}</Text><Text style={s.smallMuted}>معرّف السجل: {h.entity_id}</Text><Text style={s.smallMuted}>القيم السابقة: {JSON.stringify(h.old_data||{})}</Text><Text style={s.smallMuted}>القيم الجديدة: {JSON.stringify(h.new_data||{})}</Text></View>)}{!formAdminHistory.length&&<Text style={s.empty}>لا توجد تغييرات مسجلة بعد.</Text>}</View>}
+      <Btn title="تحديث البيانات" secondary disabled={busy} onPress={async()=>{setBusy(true);try{await loadPerformanceFormAdmin();}catch(e:any){Alert.alert("تعذر التحديث",errText(e));}finally{setBusy(false);}}}/><Btn title="العودة إلى تقييمات الأداء" secondary onPress={()=>setScreen("performanceHub")}/>
     </ScrollView>}
 
     {screen==="performanceTask" && <ScrollView contentContainerStyle={[s.container,{paddingBottom:105}]}>

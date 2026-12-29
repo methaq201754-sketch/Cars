@@ -3,7 +3,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
-  Alert, KeyboardAvoidingView, Platform, Pressable, SafeAreaView, Modal,
+  KeyboardAvoidingView, Platform, Pressable, SafeAreaView, Modal,
   ScrollView, StatusBar, StyleSheet, Text, TextInput, View, ActivityIndicator
 } from "react-native";
 import { createClient } from "@supabase/supabase-js";
@@ -51,11 +51,26 @@ const formatDateRange = (p:Period|null) => {
   return `${a} إلى ${b}`;
 };
 const dateInputToIso = (value:string, endOfDay=false) => {
-  const m = String(value||"").trim().match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})$/);
-  if(!m) return null;
-  const day=Number(m[1]), month=Number(m[2]), year=Number(m[3]);
-  if(month<1||month>12||day<1||day>31) return null;
-  return `${year}-${String(month).padStart(2,"0")}-${String(day).padStart(2,"0")}T${endOfDay?"23:59:59":"00:00:00"}+03:00`;
+  const raw=String(value||"").trim();
+  if(!raw) return null;
+  let year=0,month=0,day=0,time="";
+  const iso=raw.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?/);
+  const local=raw.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})(?:\s+(\d{1,2}):(\d{2}))?$/);
+  if(iso){year=Number(iso[1]);month=Number(iso[2]);day=Number(iso[3]);if(iso[4]!==undefined)time=`${String(Math.min(23,Number(iso[4]))).padStart(2,"0")}:${String(Math.min(59,Number(iso[5]))).padStart(2,"0")}:${String(Math.min(59,Number(iso[6]||0))).padStart(2,"0")}`;}
+  else if(local){day=Number(local[1]);month=Number(local[2]);year=Number(local[3]);if(local[4]!==undefined)time=`${String(Math.min(23,Number(local[4]))).padStart(2,"0")}:${String(Math.min(59,Number(local[5]))).padStart(2,"0")}:00`;}
+  else return null;
+  const check=new Date(year,month-1,day);
+  if(year<1900||month<1||month>12||day<1||check.getFullYear()!==year||check.getMonth()!==month-1||check.getDate()!==day) return null;
+  return `${year}-${String(month).padStart(2,"0")}-${String(day).padStart(2,"0")}T${time||(endOfDay?"23:59:59":"00:00:00")}+03:00`;
+};
+const parseDateValue = (value:any) => {
+  if(!value) return 0;
+  const raw=String(value).trim();
+  const iso=raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if(iso){const d=new Date(Number(iso[1]),Number(iso[2])-1,Number(iso[3]));return Number.isNaN(d.getTime())?0:d.getTime();}
+  const local=raw.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})/);
+  if(local){const d=new Date(Number(local[3]),Number(local[2])-1,Number(local[1]));return Number.isNaN(d.getTime())?0:d.getTime();}
+  const d=new Date(raw);return Number.isNaN(d.getTime())?0:d.getTime();
 };
 const errText = (e:any) => e?.message || e?.details || "حدث خطأ غير متوقع.";
 const escapeCsv = (v:any) => `"${String(v ?? "").replace(/"/g,'""')}"`;
@@ -106,6 +121,12 @@ export default function App() {
   const [reason,setReason] = useState("");
   const [busy,setBusy] = useState(false);
   const [actionDialog,setActionDialog] = useState<any>(null);
+  const showAppAlert = (title:string, message?:any, buttons?:any[]) => {
+    const titleText=String(title||"");
+    const tone=titleText.includes("تعذر")||titleText.includes("فشل")?"error":titleText.includes("تم")||titleText.includes("نجاح")?"success":titleText.includes("تأكيد")?"confirm":"info";
+    const normalizedButtons=Array.isArray(buttons)&&buttons.length?buttons:[{text:"موافق",style:"default"}];
+    setActionDialog({kind:"alert",tone,title:titleText,message:String(message??""),buttons:normalizedButtons});
+  };
   const [result,setResult] = useState<any>(null);
   const [adminSurveyId,setAdminSurveyId] = useState(1);
   const [adminRows,setAdminRows] = useState<ResponseRow[]>([]);
@@ -144,6 +165,9 @@ export default function App() {
   const [requestHubFrom,setRequestHubFrom] = useState("");
   const [requestHubTo,setRequestHubTo] = useState("");
   const [requestHubSort,setRequestHubSort] = useState("NEWEST");
+  const [requestHubDepartment,setRequestHubDepartment] = useState("ALL");
+  const [requestHubDestination,setRequestHubDestination] = useState("ALL");
+  const [requestHubServiceType,setRequestHubServiceType] = useState("ALL");
   const [performanceTasks,setPerformanceTasks] = useState<any[]>([]);
   const [selectedPerformanceTaskRole,setSelectedPerformanceTaskRole] = useState<"SUBORDINATE"|"MANAGER"|"PEER"|"SELF">("SUBORDINATE");
   const [performanceResults,setPerformanceResults] = useState<any[]>([]);
@@ -187,6 +211,12 @@ export default function App() {
   const [moduleLookups,setModuleLookups] = useState<any[]>([]);
   const [moduleSearch,setModuleSearch] = useState("");
   const [moduleStatusFilter,setModuleStatusFilter] = useState<"ALL"|"REVIEW"|"APPROVED"|"REJECTED">("ALL");
+  const [moduleFrom,setModuleFrom] = useState("");
+  const [moduleTo,setModuleTo] = useState("");
+  const [moduleDestination,setModuleDestination] = useState("ALL");
+  const [moduleDepartment,setModuleDepartment] = useState("ALL");
+  const [moduleServiceType,setModuleServiceType] = useState("ALL");
+  const [moduleSort,setModuleSort] = useState("NEWEST");
   const [moduleShowForm,setModuleShowForm] = useState(false);
   const [grievanceEntryChoice,setGrievanceEntryChoice] = useState<"GRIEVANCE"|"APPEAL"|null>(null);
   const [moduleSelected,setModuleSelected] = useState<any>(null);
@@ -381,8 +411,8 @@ export default function App() {
 
   const login = async () => {
     const no=employeeNo.trim();
-    if(!no || !password){Alert.alert("بيانات الدخول","أدخل الرقم الوظيفي وكلمة المرور.");return;}
-    if(!/^[0-9A-Za-z-]{3,30}$/.test(no)){Alert.alert("الرقم الوظيفي غير صحيح","تحقق من الرقم الوظيفي.");return;}
+    if(!no || !password){showAppAlert("بيانات الدخول","أدخل الرقم الوظيفي وكلمة المرور.");return;}
+    if(!/^[0-9A-Za-z-]{3,30}$/.test(no)){showAppAlert("الرقم الوظيفي غير صحيح","تحقق من الرقم الوظيفي.");return;}
     const email=`emp-${no}@hr.company.invalid`;
     setBusy(true);
     try{
@@ -400,7 +430,7 @@ export default function App() {
       const msg = /invalid login credentials/i.test(e?.message || "")
         ? "بيانات الدخول غير صحيحة. تحقق من الرقم الوظيفي وكلمة المرور. إذا كان الحساب جديداً، فجرّب الرقم الوظيفي ككلمة المرور الأولية."
         : errText(e);
-      Alert.alert("تعذر تسجيل الدخول",msg);
+      showAppAlert("تعذر تسجيل الدخول",msg);
     }finally{setBusy(false);}
   };
 
@@ -410,7 +440,7 @@ export default function App() {
       if(!alive || error || !data.session?.user) return;
       setBusy(true);
       try{await loadAuthenticatedContext(data.session.user);}
-      catch(e:any){await supabase.auth.signOut(); if(alive) Alert.alert("تعذر استعادة الجلسة",errText(e));}
+      catch(e:any){await supabase.auth.signOut(); if(alive) showAppAlert("تعذر استعادة الجلسة",errText(e));}
       finally{if(alive) setBusy(false);}
     });
     const {data:{subscription}}=supabase.auth.onAuthStateChange((event)=>{
@@ -427,14 +457,14 @@ export default function App() {
       if(error) throw error;
       const rows = Array.isArray(data) ? data : data?.responses || [];
       setAdminRows(rows as ResponseRow[]);
-    } catch(e:any){Alert.alert("تعذر تحميل لوحة المدير",errText(e));}
+    } catch(e:any){showAppAlert("تعذر تحميل لوحة المدير",errText(e));}
     finally{setBusy(false);}
   };
 
   const chooseSurvey = async (survey:Survey) => {
-    if(!survey.is_active){Alert.alert("الاستبيان غير متاح","هذا الاستبيان غير مفعل حالياً.");return;}
-    if(!dateOpen(survey.period)){Alert.alert("الاستبيان مغلق","لم يتم فتح هذا الاستبيان حالياً أو أن فترة المشاركة انتهت.");return;}
-    if(!survey.questions?.length){Alert.alert("لا توجد أسئلة","لم يتم تحميل أسئلة هذا الاستبيان.");return;}
+    if(!survey.is_active){showAppAlert("الاستبيان غير متاح","هذا الاستبيان غير مفعل حالياً.");return;}
+    if(!dateOpen(survey.period)){showAppAlert("الاستبيان مغلق","لم يتم فتح هذا الاستبيان حالياً أو أن فترة المشاركة انتهت.");return;}
+    if(!survey.questions?.length){showAppAlert("لا توجد أسئلة","لم يتم تحميل أسئلة هذا الاستبيان.");return;}
     setSelectedSurvey(survey); setAnswers({}); setReason(""); setDepartment(""); setGrade(""); setYears(""); setQualification(""); setScreen("employee");
   };
 
@@ -448,21 +478,21 @@ export default function App() {
   };
 
   const startSurvey = async () => {
-    const v=validateEmployee(); if(v){Alert.alert("بيانات ناقصة",v);return;}
+    const v=validateEmployee(); if(v){showAppAlert("بيانات ناقصة",v);return;}
     if(!employee || !selectedSurvey) return;
     setBusy(true);
     try {
       const {data,error}=await supabase.rpc("check_survey_submission",{p_employee_number:employee.employee_number,p_survey_id:selectedSurvey.id});
       if(error) throw error;
-      if(data===true){Alert.alert("مشاركة سابقة","سبق لك المشاركة في هذا الاستبيان.");return;}
+      if(data===true){showAppAlert("مشاركة سابقة","سبق لك المشاركة في هذا الاستبيان.");return;}
       setScreen("survey");
-    } catch(e:any){Alert.alert("تعذر التحقق",errText(e));}
+    } catch(e:any){showAppAlert("تعذر التحقق",errText(e));}
     finally{setBusy(false);}
   };
 
   const submit = async () => {
     if(!selectedSurvey || !employee) return;
-    if(Object.keys(answers).length!==questions.length){Alert.alert("الاستبيان غير مكتمل",`المتبقي ${questions.length-Object.keys(answers).length} سؤالاً.`);return;}
+    if(Object.keys(answers).length!==questions.length){showAppAlert("الاستبيان غير مكتمل",`المتبقي ${questions.length-Object.keys(answers).length} سؤالاً.`);return;}
     setBusy(true);
     try {
       const payload = questions.map(q=>({question_no:q.question_no,domain_no:q.domain_no,answer_value:answers[q.question_no]}));
@@ -491,7 +521,7 @@ export default function App() {
       const d3=avg(questions.filter(q=>q.domain_no===3).map(q=>answers[q.question_no]));
       const total=avg(questions.map(q=>answers[q.question_no]));
       setResult({d1,d2,d3,total,server:data}); setScreen("result");
-    } catch(e:any){Alert.alert("فشل الحفظ",errText(e));}
+    } catch(e:any){showAppAlert("فشل الحفظ",errText(e));}
     finally{setBusy(false);}
   };
 
@@ -500,8 +530,8 @@ export default function App() {
     const validIso=(v:string)=>!v.trim() || !Number.isNaN(Date.parse(v));
     const startIso=periodStart.trim()?dateInputToIso(periodStart,false):null;
     const endIso=periodEnd.trim()?dateInputToIso(periodEnd,true):null;
-    if((periodStart.trim()&&!startIso)||(periodEnd.trim()&&!endIso)){Alert.alert("صيغة التاريخ غير صحيحة","اكتب التاريخ بهذا الشكل: 1/1/2026");return;}
-    if(startIso&&endIso&&new Date(endIso).getTime()<=new Date(startIso).getTime()){Alert.alert("الفترة غير صحيحة","تاريخ النهاية يجب أن يكون بعد تاريخ البداية.");return;}
+    if((periodStart.trim()&&!startIso)||(periodEnd.trim()&&!endIso)){showAppAlert("صيغة التاريخ غير صحيحة","اكتب التاريخ بهذا الشكل: 1/1/2026");return;}
+    if(startIso&&endIso&&new Date(endIso).getTime()<=new Date(startIso).getTime()){showAppAlert("الفترة غير صحيحة","تاريخ النهاية يجب أن يكون بعد تاريخ البداية.");return;}
     setBusy(true);
     try{
       const {error}=await supabase.rpc("set_survey_period",{
@@ -516,9 +546,9 @@ export default function App() {
         setPeriodEnd(updatedSurvey.period.end_at?formatDateOnly(updatedSurvey.period.end_at):"");
         setPeriodEnabled(!!updatedSurvey.period.is_enabled);
       }
-      Alert.alert("تم الحفظ","تم تحديث فترة الاستبيان.");
+      showAppAlert("تم الحفظ","تم تحديث فترة الاستبيان.");
       await loadAdmin(adminSurveyId,employee.employee_number);
-    }catch(e:any){Alert.alert("تعذر تحديث الفترة",errText(e));}
+    }catch(e:any){showAppAlert("تعذر تحديث الفترة",errText(e));}
     finally{setBusy(false);}
   };
 
@@ -535,15 +565,15 @@ export default function App() {
       const path=(FileSystem.cacheDirectory||"")+`survey_${adminSurveyId}_${Date.now()}.csv`;
       await FileSystem.writeAsStringAsync(path,csv,{encoding:FileSystem.EncodingType.UTF8});
       if(await Sharing.isAvailableAsync()) await Sharing.shareAsync(path,{mimeType:"text/csv",dialogTitle:"تصدير نتائج الاستبيان"});
-      else Alert.alert("تم إنشاء الملف",path);
-    }catch(e:any){Alert.alert("تعذر التصدير",errText(e));}
+      else showAppAlert("تم إنشاء الملف",path);
+    }catch(e:any){showAppAlert("تعذر التصدير",errText(e));}
   };
 
   const exportPdf = async () => {
     if(!activeAdminSurvey) return;
     const rows=adminRows.map(r=>`<tr><td>${html(r.employee_number)}</td><td>${html(r.employee_name||"")}</td><td>${html(r.department)}</td><td>${Number(r.overall_average||0).toFixed(2)}</td><td>${html(new Date(r.submitted_at).toLocaleString("ar"))}</td></tr>`).join("");
     const doc=`<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><style>body{font-family:Arial;padding:24px;color:#20252b}h1{color:#9E1F24}table{width:100%;border-collapse:collapse;margin-top:18px}th,td{border:1px solid #ddd;padding:8px;text-align:right;font-size:11px}th{background:#f4f7fb}</style><h1>${html(activeAdminSurvey.survey_name)}</h1><p>عدد المشاركات: ${adminRows.length} | المتوسط العام: ${adminStats.overall.toFixed(2)} / 5</p><table><thead><tr><th>الرقم</th><th>الاسم</th><th>القسم</th><th>المتوسط</th><th>التاريخ</th></tr></thead><tbody>${rows}</tbody></table></html>`;
-    try{const f=await Print.printToFileAsync({html:doc}); if(await Sharing.isAvailableAsync()) await Sharing.shareAsync(f.uri,{mimeType:"application/pdf",dialogTitle:"تصدير تقرير PDF"}); else Alert.alert("تم إنشاء PDF",f.uri);}catch(e:any){Alert.alert("تعذر تصدير PDF",errText(e));}
+    try{const f=await Print.printToFileAsync({html:doc}); if(await Sharing.isAvailableAsync()) await Sharing.shareAsync(f.uri,{mimeType:"application/pdf",dialogTitle:"تصدير تقرير PDF"}); else showAppAlert("تم إنشاء PDF",f.uri);}catch(e:any){showAppAlert("تعذر تصدير PDF",errText(e));}
   };
 
   const loadEmployees = async () => {
@@ -561,7 +591,7 @@ export default function App() {
 
   const openEmployeeManagement = async () => {
     if(!(systemAdmin || permissions.EMPLOYEES_VIEW)){
-      Alert.alert("غير مصرح","لا تملك صلاحية عرض ملفات الموظفين.");
+      showAppAlert("غير مصرح","لا تملك صلاحية عرض ملفات الموظفين.");
       return;
     }
     setBusy(true);
@@ -570,16 +600,16 @@ export default function App() {
       setEmployeeSearch("");
       setSelectedEmployeeRecord(null);
       setScreen("employees");
-    }catch(e:any){Alert.alert("تعذر تحميل الموظفين",errText(e));}
+    }catch(e:any){showAppAlert("تعذر تحميل الموظفين",errText(e));}
     finally{setBusy(false);}
   };
 
   const saveEmployeeRecord = async () => {
     if(!(systemAdmin || permissions.EMPLOYEES_UPDATE)){
-      Alert.alert("غير مصرح","لا تملك صلاحية تعديل ملفات الموظفين.");
+      showAppAlert("غير مصرح","لا تملك صلاحية تعديل ملفات الموظفين.");
       return;
     }
-    if(!selectedEmployeeRecord?.id){Alert.alert("اختر الموظف","حدد ملف الموظف المراد تعديله.");return;}
+    if(!selectedEmployeeRecord?.id){showAppAlert("اختر الموظف","حدد ملف الموظف المراد تعديله.");return;}
     setBusy(true);
     try{
       const {data:updatedRows,error}=await supabase.from("employees").update({
@@ -591,8 +621,8 @@ export default function App() {
       const refreshed=await loadEmployees();
       const updated=refreshed.find((r:any)=>r.id===selectedEmployeeRecord.id)||null;
       setSelectedEmployeeRecord(updated);
-      Alert.alert("تم الحفظ","تم تحديث بيانات الموظف بنجاح.");
-    }catch(e:any){Alert.alert("تعذر حفظ بيانات الموظف",errText(e));}
+      showAppAlert("تم الحفظ","تم تحديث بيانات الموظف بنجاح.");
+    }catch(e:any){showAppAlert("تعذر حفظ بيانات الموظف",errText(e));}
     finally{setBusy(false);}
   };
 
@@ -626,14 +656,14 @@ export default function App() {
   };
 
   const openOrgStructure = async () => {
-    if(!orgStructureAdmin){Alert.alert("غير مصرح","لا تملك صلاحية إدارة الهيكل التنظيمي.");return;}
+    if(!orgStructureAdmin){showAppAlert("غير مصرح","لا تملك صلاحية إدارة الهيكل التنظيمي.");return;}
     setBusy(true);
     try{
       await loadOrgStructureData();
       setOrgPositionSearch("");setOrgDepartmentSearch("");
       setOrgSelectedPositionEmployee(null);setOrgSelectedDepartmentEmployee(null);
       setScreen("orgStructure");
-    }catch(e:any){Alert.alert("تعذر تحميل الهيكل التنظيمي",errText(e));}
+    }catch(e:any){showAppAlert("تعذر تحميل الهيكل التنظيمي",errText(e));}
     finally{setBusy(false);}
   };
 
@@ -652,7 +682,7 @@ export default function App() {
   )).slice(0,45);
 
   const saveOrgPosition = async () => {
-    if(!orgStructureAdmin||!selectedOrgUnit||!orgSelectedPositionEmployee){Alert.alert("بيانات ناقصة","اختر الوحدة التنظيمية والموظف أولاً.");return;}
+    if(!orgStructureAdmin||!selectedOrgUnit||!orgSelectedPositionEmployee){showAppAlert("بيانات ناقصة","اختر الوحدة التنظيمية والموظف أولاً.");return;}
     setBusy(true);
     try{
       const {error}=await supabase.rpc("assign_org_structure_position",{
@@ -663,15 +693,15 @@ export default function App() {
       if(error) throw error;
       await loadOrgStructureData();
       setOrgSelectedPositionEmployee(null);setOrgPositionSearch("");
-      Alert.alert("تم الحفظ",selectedOrgPositionCode==="ADMIN_MANAGER"?"تم تعيين مدير الإدارة بنجاح.":"تم تعيين رئيس القسم بنجاح.");
-    }catch(e:any){Alert.alert("تعذر تعيين المسؤول",errText(e));}
+      showAppAlert("تم الحفظ",selectedOrgPositionCode==="ADMIN_MANAGER"?"تم تعيين مدير الإدارة بنجاح.":"تم تعيين رئيس القسم بنجاح.");
+    }catch(e:any){showAppAlert("تعذر تعيين المسؤول",errText(e));}
     finally{setBusy(false);}
   };
 
   const removeOrgPosition = async () => {
     if(!orgStructureAdmin||!selectedOrgUnit||!selectedOrgPosition)return;
     const roleLabel=selectedOrgPositionCode==="ADMIN_MANAGER"?"مدير الإدارة":"رئيس القسم";
-    Alert.alert("تأكيد إلغاء التعيين",`هل تريد إلغاء تعيين ${roleLabel} للوحدة: ${selectedOrgUnit.unit_name}؟`,[
+    showAppAlert("تأكيد إلغاء التعيين",`هل تريد إلغاء تعيين ${roleLabel} للوحدة: ${selectedOrgUnit.unit_name}؟`,[
       {text:"تراجع",style:"cancel"},
       {text:"إلغاء التعيين",style:"destructive",onPress:async()=>{
         setBusy(true);
@@ -679,15 +709,15 @@ export default function App() {
           const {error}=await supabase.rpc("unassign_org_structure_position",{p_unit_code:selectedOrgUnit.unit_code,p_position_code:selectedOrgPositionCode});
           if(error) throw error;
           await loadOrgStructureData();
-          Alert.alert("تم الحفظ","تم إلغاء التعيين.");
-        }catch(e:any){Alert.alert("تعذر إلغاء التعيين",errText(e));}
+          showAppAlert("تم الحفظ","تم إلغاء التعيين.");
+        }catch(e:any){showAppAlert("تعذر إلغاء التعيين",errText(e));}
         finally{setBusy(false);}
       }}
     ]);
   };
 
   const assignOrgEmployeeToDepartment = async () => {
-    if(!orgStructureAdmin||selectedOrgUnit?.unit_type!=="DEPARTMENT"||!orgSelectedDepartmentEmployee){Alert.alert("بيانات ناقصة","اختر قسمًا وموظفًا نشطًا.");return;}
+    if(!orgStructureAdmin||selectedOrgUnit?.unit_type!=="DEPARTMENT"||!orgSelectedDepartmentEmployee){showAppAlert("بيانات ناقصة","اختر قسمًا وموظفًا نشطًا.");return;}
     setBusy(true);
     try{
       const {error}=await supabase.rpc("set_employee_org_unit",{
@@ -697,14 +727,14 @@ export default function App() {
       if(error) throw error;
       await loadOrgStructureData();
       setOrgSelectedDepartmentEmployee(null);setOrgDepartmentSearch("");
-      Alert.alert("تم الحفظ","تم ربط الموظف بالقسم المحدد. ستُحتسب تبعيته المباشرة وفق رئيس القسم المعين.");
-    }catch(e:any){Alert.alert("تعذر ربط الموظف بالقسم",errText(e));}
+      showAppAlert("تم الحفظ","تم ربط الموظف بالقسم المحدد. ستُحتسب تبعيته المباشرة وفق رئيس القسم المعين.");
+    }catch(e:any){showAppAlert("تعذر ربط الموظف بالقسم",errText(e));}
     finally{setBusy(false);}
   };
 
   const removeOrgEmployeeFromDepartment = async (emp:any) => {
     if(!orgStructureAdmin||!emp?.employee_number)return;
-    Alert.alert("تأكيد فك الارتباط",`هل تريد إلغاء ربط ${emp.employee_name} بالقسم الحالي؟`,[
+    showAppAlert("تأكيد فك الارتباط",`هل تريد إلغاء ربط ${emp.employee_name} بالقسم الحالي؟`,[
       {text:"تراجع",style:"cancel"},
       {text:"فك الارتباط",style:"destructive",onPress:async()=>{
         setBusy(true);
@@ -712,8 +742,8 @@ export default function App() {
           const {error}=await supabase.rpc("set_employee_org_unit",{p_employee_number:String(emp.employee_number),p_unit_code:null});
           if(error) throw error;
           await loadOrgStructureData();
-          Alert.alert("تم الحفظ","تم فك ارتباط الموظف بالقسم.");
-        }catch(e:any){Alert.alert("تعذر فك الارتباط",errText(e));}
+          showAppAlert("تم الحفظ","تم فك ارتباط الموظف بالقسم.");
+        }catch(e:any){showAppAlert("تعذر فك الارتباط",errText(e));}
         finally{setBusy(false);}
       }}
     ]);
@@ -732,16 +762,16 @@ export default function App() {
   };
 
   const openWorkflowManagement = async () => {
-    if(!systemAdmin){Alert.alert("غير مصرح","مسارات الموافقات متاحة لمدير النظام فقط.");return;}
+    if(!systemAdmin){showAppAlert("غير مصرح","مسارات الموافقات متاحة لمدير النظام فقط.");return;}
     setBusy(true);
     try{await loadWorkflowManagementData();setWorkflowSearch("");setWorkflowSelectedEmployee(null);setScreen("workflow");}
-    catch(e:any){Alert.alert("تعذر تحميل إدارة الموافقات",errText(e));}
+    catch(e:any){showAppAlert("تعذر تحميل إدارة الموافقات",errText(e));}
     finally{setBusy(false);}
   };
 
   const saveEmployeeWorkflowAssignment = async () => {
-    if(!workflowSelectedEmployee){Alert.alert("اختر الموظف","حدد الموظف المراد تعيين مدير مباشر له.");return;}
-    if(!workflowBranch || !workflowManager){Alert.alert("بيانات ناقصة","حدد الفرع والمدير المباشر.");return;}
+    if(!workflowSelectedEmployee){showAppAlert("اختر الموظف","حدد الموظف المراد تعيين مدير مباشر له.");return;}
+    if(!workflowBranch || !workflowManager){showAppAlert("بيانات ناقصة","حدد الفرع والمدير المباشر.");return;}
     setBusy(true);
     try{
       const {error}=await supabase.rpc("set_employee_workflow_assignment",{
@@ -749,17 +779,17 @@ export default function App() {
       });
       if(error) throw error;
       await loadWorkflowManagementData();
-      Alert.alert("تم الحفظ","تم تحديث الفرع والمدير المباشر للموظف.");
-    }catch(e:any){Alert.alert("تعذر حفظ التعيين",errText(e));}
+      showAppAlert("تم الحفظ","تم تحديث الفرع والمدير المباشر للموظف.");
+    }catch(e:any){showAppAlert("تعذر حفظ التعيين",errText(e));}
     finally{setBusy(false);}
   };
 
   const saveBulkWorkflowAssignments = async () => {
     const numbers=Array.from(new Set(workflowBulkSelectedEmployees.map(x=>String(x).trim()).filter(Boolean)));
-    if(!workflowBulkManager){Alert.alert("اختر المدير","حدد المدير المباشر أولاً.");return;}
-    if(!workflowBranch){Alert.alert("حدد الفرع","اختر الفرع الذي ستسند إليه المجموعة.");return;}
-    if(!numbers.length){Alert.alert("حدد الموظفين","اختر موظفاً واحداً على الأقل.");return;}
-    Alert.alert("تأكيد التعيين الجماعي",`سيتم إسناد ${numbers.length} موظفاً إلى المدير المحدد. هل تريد المتابعة؟`,[
+    if(!workflowBulkManager){showAppAlert("اختر المدير","حدد المدير المباشر أولاً.");return;}
+    if(!workflowBranch){showAppAlert("حدد الفرع","اختر الفرع الذي ستسند إليه المجموعة.");return;}
+    if(!numbers.length){showAppAlert("حدد الموظفين","اختر موظفاً واحداً على الأقل.");return;}
+    showAppAlert("تأكيد التعيين الجماعي",`سيتم إسناد ${numbers.length} موظفاً إلى المدير المحدد. هل تريد المتابعة؟`,[
       {text:"إلغاء",style:"cancel"},
       {text:"تأكيد",onPress:async()=>{
         setBusy(true);
@@ -770,8 +800,8 @@ export default function App() {
           if(error) throw error;
           setWorkflowBulkSelectedEmployees([]);
           await loadWorkflowManagementData();
-          Alert.alert("تم التعيين",`تم حفظ تعيين ${Number(data?.count)||numbers.length} موظفاً للمدير المحدد.`);
-        }catch(e:any){Alert.alert("تعذر التعيين الجماعي",errText(e));}
+          showAppAlert("تم التعيين",`تم حفظ تعيين ${Number(data?.count)||numbers.length} موظفاً للمدير المحدد.`);
+        }catch(e:any){showAppAlert("تعذر التعيين الجماعي",errText(e));}
         finally{setBusy(false);}
       }}
     ]);
@@ -784,13 +814,13 @@ export default function App() {
       const {error}=await supabase.rpc("set_workflow_manager_role",{p_employee_number:no,p_is_manager:enabled});
       if(error) throw error;
       await loadWorkflowManagementData();
-      Alert.alert("تم التحديث",enabled?"تمت إضافة صلاحية المدير المباشر.":"تمت إزالة صلاحية المدير المباشر.");
-    }catch(e:any){Alert.alert("تعذر تحديث المديرين",errText(e));}
+      showAppAlert("تم التحديث",enabled?"تمت إضافة صلاحية المدير المباشر.":"تمت إزالة صلاحية المدير المباشر.");
+    }catch(e:any){showAppAlert("تعذر تحديث المديرين",errText(e));}
     finally{setBusy(false);}
   };
 
   const saveBranchApprover = async () => {
-    if(!workflowBranch || !workflowApproverEmployee){Alert.alert("بيانات ناقصة","حدد الفرع والموظف.");return;}
+    if(!workflowBranch || !workflowApproverEmployee){showAppAlert("بيانات ناقصة","حدد الفرع والموظف.");return;}
     setBusy(true);
     try{
       const {error}=await supabase.rpc("set_workflow_branch_approver",{
@@ -798,15 +828,15 @@ export default function App() {
       });
       if(error) throw error;
       await loadWorkflowManagementData();
-      Alert.alert("تم الحفظ","تم تحديث مسؤول المرحلة للفرع المحدد.");
-    }catch(e:any){Alert.alert("تعذر تعيين المسؤول",errText(e));}
+      showAppAlert("تم الحفظ","تم تحديث مسؤول المرحلة للفرع المحدد.");
+    }catch(e:any){showAppAlert("تعذر تعيين المسؤول",errText(e));}
     finally{setBusy(false);}
   };
 
   const moduleTabCanReview=(key:string)=>{if(systemAdmin)return true;if(key==="grievances")return !!(permissions.GRIEVANCES_MANAGE||permissions.GRIEVANCES_INVESTIGATE||permissions.GRIEVANCES_DECIDE);if(key==="suggestions")return !!(permissions.IDEAS_REVIEW||permissions.IDEAS_IMPLEMENT);if(key==="services")return !!permissions.SERVICES_MANAGE;if(key==="assets")return !!(permissions.ASSETS_UPDATE||permissions.ASSETS_ASSIGN||permissions.ASSETS_MAINTAIN||permissions.ASSETS_MOVE||permissions.ASSETS_DISPOSE);return false;};
   const submitAssetRequest=async()=>{
     if(!assetRequestName.trim()||!assetRequestReason.trim()){
-      Alert.alert("بيانات ناقصة","أدخل اسم الجهاز أو الأصل وسبب الاحتياج.");return;
+      showAppAlert("بيانات ناقصة","أدخل اسم الجهاز أو الأصل وسبب الاحتياج.");return;
     }
     setBusy(true);
     try{
@@ -817,10 +847,10 @@ export default function App() {
       });
       if(r.error) throw r.error;
       setAssetRequestName("");setAssetRequestReason("");setAssetRequestSpecs("");
-      Alert.alert("تم تقديم الطلب","تم إرسال طلب العهدة إلى المدير المباشر.");
+      showAppAlert("تم تقديم الطلب","تم إرسال طلب العهدة إلى المدير المباشر.");
       setScreen("dashboard");
       await loadEmployeeRequests();
-    }catch(e:any){Alert.alert("تعذر تقديم طلب العهدة",errText(e));}
+    }catch(e:any){showAppAlert("تعذر تقديم طلب العهدة",errText(e));}
     finally{setBusy(false);}
   };
 
@@ -861,7 +891,7 @@ export default function App() {
       const file=await Print.printToFileAsync({html});
       if(await Sharing.isAvailableAsync()) await Sharing.shareAsync(file.uri,{mimeType:"application/pdf",dialogTitle:"معاينة / طباعة الطلب"});
       else await Print.printAsync({html});
-    }catch(e:any){Alert.alert("تعذر إنشاء PDF",errText(e));}
+    }catch(e:any){showAppAlert("تعذر إنشاء PDF",errText(e));}
   };
 
   const requestTypeLabel=(r:any)=>{
@@ -872,7 +902,7 @@ export default function App() {
 
   const decideRequestAtStage=async(r:any,decision:"APPROVED"|"REJECTED")=>{
     if(decision==="REJECTED"&&!String(moduleNotes||"").trim()){
-      Alert.alert("ملاحظة الرفض","أدخل سبب الرفض في خانة الملاحظات أولاً.");return;
+      showAppAlert("ملاحظة الرفض","أدخل سبب الرفض في خانة الملاحظات أولاً.");return;
     }
     setBusy(true);
     try{
@@ -889,9 +919,9 @@ export default function App() {
         if(q.error) throw q.error;
       }
       setModuleNotes("");
-      Alert.alert("تم حفظ الإجراء",decision==="APPROVED"?"تم اعتماد الطلب وتحويله للمرحلة التالية.":"تم رفض الطلب وإيقاف مساره.");
+      showAppAlert("تم حفظ الإجراء",decision==="APPROVED"?"تم اعتماد الطلب وتحويله للمرحلة التالية.":"تم رفض الطلب وإيقاف مساره.");
       await loadEmployeeRequests();
-    }catch(e:any){Alert.alert("تعذر تنفيذ الإجراء",errText(e));}
+    }catch(e:any){showAppAlert("تعذر تنفيذ الإجراء",errText(e));}
     finally{setBusy(false);}
   };
 
@@ -959,7 +989,7 @@ export default function App() {
       rows.sort((a,b)=>new Date(b.created_at||b.submission_date||0).getTime()-new Date(a.created_at||a.submission_date||0).getTime());
       setRequestHubRows(rows);
     }catch(e:any){
-      Alert.alert("تعذر تحميل الطلبات",errText(e));
+      showAppAlert("تعذر تحميل الطلبات",errText(e));
     }finally{setBusy(false);}
   };
 
@@ -1033,6 +1063,11 @@ export default function App() {
     return `المسؤول المباشر: ${st.manager.label}  •  الخدمات الإدارية: ${st.services.label}  •  المراجعة: ${st.review.label}`;
   };
 
+  const requestHubDepartmentOptions=useMemo(()=>Array.from(new Set(requestHubRows.map((r:any)=>String(pick(r,["department_name","department","requester_department","org_unit_name"],"")).trim()).filter(Boolean))).sort((a,b)=>a.localeCompare(b,"ar")),[requestHubRows]);
+  const requestHubDestinationOptions=useMemo(()=>Array.from(new Set(requestHubRows.map((r:any)=>String(pick(r,["destination","destination_name","to_location","location","route_name"],"")).trim()).filter(Boolean))).sort((a,b)=>a.localeCompare(b,"ar")),[requestHubRows]);
+  const requestHubServiceOptions=useMemo(()=>Array.from(new Set(requestHubRows.map((r:any)=>String(pick(r,["service_type","service_name","request_type","case_type","_type","title"],"")).trim()).filter(Boolean))).sort((a,b)=>a.localeCompare(b,"ar")),[requestHubRows]);
+  const requestHubActiveFilterCount=[requestHubStatus!=="ALL",!!requestHubFrom,!!requestHubTo,requestHubSort!=="NEWEST",requestHubDepartment!=="ALL",requestHubDestination!=="ALL",requestHubServiceType!=="ALL"].filter(Boolean).length;
+
   const requestHubFiltered=useMemo(()=>{
     const dateValue=(v:any)=>{if(!v)return 0;const d=new Date(v);if(!Number.isNaN(d.getTime()))return d.getTime();const m=String(v).match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})/);return m?new Date(Number(m[3]),Number(m[2])-1,Number(m[1])).getTime():0;};
     const from=dateValue(requestHubFrom),to=dateValue(requestHubTo);
@@ -1055,10 +1090,16 @@ export default function App() {
       const searchOk=!requestHubSearch.trim()||haystack.includes(requestHubSearch.trim().toLowerCase());
       const created=dateValue(pick(r,["created_at","submission_date"],null));
       const fromOk=!from||created>=from;const toOk=!to||created<=to+86399999;
-      return tabOk&&statusOk&&searchOk&&fromOk&&toOk;
+      const department=String(pick(r,["department_name","department","requester_department","org_unit_name"],"")).trim();
+      const destination=String(pick(r,["destination","destination_name","to_location","location","route_name"],"")).trim();
+      const serviceType=String(pick(r,["service_type","service_name","request_type","case_type","_type","title"],"")).trim();
+      const departmentOk=requestHubDepartment==="ALL"||department===requestHubDepartment;
+      const destinationOk=requestHubDestination==="ALL"||destination===requestHubDestination;
+      const serviceOk=requestHubServiceType==="ALL"||serviceType===requestHubServiceType;
+      return tabOk&&statusOk&&searchOk&&fromOk&&toOk&&departmentOk&&destinationOk&&serviceOk;
     });
     return filtered.sort((a,b)=>{const da=dateValue(pick(a,["created_at","submission_date"],null)),db=dateValue(pick(b,["created_at","submission_date"],null));if(requestHubSort==="OLDEST")return da-db;if(requestHubSort==="STATUS")return String(a._status||a.status||"").localeCompare(String(b._status||b.status||""));return db-da;});
-  },[requestHubRows,requestHubTab,requestHubStatus,requestHubSearch,requestHubFrom,requestHubTo,requestHubSort]);
+  },[requestHubRows,requestHubTab,requestHubStatus,requestHubSearch,requestHubFrom,requestHubTo,requestHubSort,requestHubDepartment,requestHubDestination,requestHubServiceType]);
 
   const loadPendingCounts=async()=>{const next={surveys:0,grievances:0,suggestions:0,services:0,assets:0};try{if(systemAdmin||permissions.SURVEYS_MANAGE){const r=await supabase.from("survey_control").select("survey_id").eq("is_enabled",true);next.surveys=r.error?0:(r.data?.length||0);}if(systemAdmin||moduleTabCanReview("grievances")){const r=await supabase.from("grievances").select("id",{count:"exact",head:true}).in("status",["SUBMITTED","UNDER_REVIEW","INVESTIGATION"]);next.grievances=r.error?0:(r.count||0);}if(systemAdmin||moduleTabCanReview("suggestions")){const r=await supabase.from("suggestions").select("id",{count:"exact",head:true}).in("status",["SUBMITTED","UNDER_REVIEW","REFERRED","APPROVED","IN_PROGRESS"]);next.suggestions=r.error?0:(r.count||0);}if(systemAdmin||moduleTabCanReview("services")){const r=await supabase.rpc("get_admin_service_requests_for_user");const rows=Array.isArray(r.data)?r.data:[];next.services=r.error?0:rows.filter((x:any)=>["SUBMITTED","MANAGER_APPROVED","SERVICES_PENDING","REVIEW_PENDING","IN_PROGRESS"].includes(String(x.status||"").toUpperCase())).length;}}catch(_e){}setPendingCounts(next);await loadEmployeeRequests();};
   useEffect(()=>{if(employee)loadPendingCounts();},[employee,systemAdmin,permissions]);
@@ -1101,7 +1142,7 @@ export default function App() {
 
   const openModule=async(key:"assets"|"grievances"|"suggestions"|"services"|"reports")=>{
     const allowed=systemAdmin || (key==="assets" && !!employee) || (key==="reports"?permissions.REPORTS_VIEW:moduleConfig[key].access.some((code:string)=>permissions[code]));
-    if(!allowed){Alert.alert("غير مصرح","لا تملك صلاحية فتح هذه الوحدة.");return;}
+    if(!allowed){showAppAlert("غير مصرح","لا تملك صلاحية فتح هذه الوحدة.");return;}
     setActiveModule(key);setModuleSearch("");setModuleStatusFilter("ALL");setModuleSelected(null);setModuleShowForm(false);setGrievanceEntryChoice(null);setModuleRelatedRows([]);setModuleTab("mine");setBusy(true);
     try{
       if(key==="reports"){
@@ -1110,7 +1151,7 @@ export default function App() {
         setReportRows(Object.fromEntries(entries));
       }else await loadModuleData(key);
       setScreen("module");await loadPendingCounts();
-    }catch(e:any){Alert.alert("تعذر فتح الوحدة",errText(e));}
+    }catch(e:any){showAppAlert("تعذر فتح الوحدة",errText(e));}
     finally{setBusy(false);}
   };
 
@@ -1191,17 +1232,17 @@ export default function App() {
   };
 
   const chooseGrievanceAttachment=async()=>{
-    Alert.alert("إرفاق مرفق","اختر مصدر المرفق",[
-      {text:"الكاميرا",onPress:async()=>{try{const p=await ImagePicker.requestCameraPermissionsAsync();if(!p.granted){Alert.alert("صلاحية الكاميرا","اسمح للتطبيق باستخدام الكاميرا من إعدادات الجهاز.");return;}const r=await ImagePicker.launchCameraAsync({mediaTypes:["images"],quality:0.8});if(!r.canceled&&r.assets?.[0])setGrievanceAttachment(r.assets[0]);}catch(e:any){Alert.alert("تعذر فتح الكاميرا",e?.message||"حدث خطأ غير متوقع.");}}},
-      {text:"المعرض",onPress:async()=>{try{const p=await ImagePicker.requestMediaLibraryPermissionsAsync();if(!p.granted){Alert.alert("صلاحية المعرض","اسمح للتطبيق بالوصول إلى الصور من إعدادات الجهاز.");return;}const r=await ImagePicker.launchImageLibraryAsync({mediaTypes:["images"],quality:0.8});if(!r.canceled&&r.assets?.[0])setGrievanceAttachment(r.assets[0]);}catch(e:any){Alert.alert("تعذر فتح المعرض",e?.message||"حدث خطأ غير متوقع.");}}},
+    showAppAlert("إرفاق مرفق","اختر مصدر المرفق",[
+      {text:"الكاميرا",onPress:async()=>{try{const p=await ImagePicker.requestCameraPermissionsAsync();if(!p.granted){showAppAlert("صلاحية الكاميرا","اسمح للتطبيق باستخدام الكاميرا من إعدادات الجهاز.");return;}const r=await ImagePicker.launchCameraAsync({mediaTypes:["images"],quality:0.8});if(!r.canceled&&r.assets?.[0])setGrievanceAttachment(r.assets[0]);}catch(e:any){showAppAlert("تعذر فتح الكاميرا",e?.message||"حدث خطأ غير متوقع.");}}},
+      {text:"المعرض",onPress:async()=>{try{const p=await ImagePicker.requestMediaLibraryPermissionsAsync();if(!p.granted){showAppAlert("صلاحية المعرض","اسمح للتطبيق بالوصول إلى الصور من إعدادات الجهاز.");return;}const r=await ImagePicker.launchImageLibraryAsync({mediaTypes:["images"],quality:0.8});if(!r.canceled&&r.assets?.[0])setGrievanceAttachment(r.assets[0]);}catch(e:any){showAppAlert("تعذر فتح المعرض",e?.message||"حدث خطأ غير متوقع.");}}},
       {text:"إلغاء",style:"cancel"}
     ]);
   };
 
   const executeSaveModuleRecord=async()=>{
-    if(!moduleTitle.trim() && activeModule!=="assets"){Alert.alert("بيانات ناقصة","أدخل العنوان.");return;}
+    if(!moduleTitle.trim() && activeModule!=="assets"){showAppAlert("بيانات ناقصة","أدخل العنوان.");return;}
     const {data:{user}}=await supabase.auth.getUser();
-    if(!user){Alert.alert("انتهت الجلسة","سجل الدخول مرة أخرى.");return;}
+    if(!user){showAppAlert("انتهت الجلسة","سجل الدخول مرة أخرى.");return;}
     setBusy(true);
     try{
       if(activeModule==="assets"){
@@ -1276,7 +1317,7 @@ export default function App() {
         setActionDialog({kind:"success",title:"تم إرسال الطلب بنجاح",message:"تم تقديم طلب الخدمة وتحويله إلى مسار الموافقات.",button:"متابعة الطلبات"});
       }
       resetModuleForm();await loadModuleData(activeModule as any);
-    }catch(e:any){Alert.alert("تعذر حفظ الطلب",errText(e));}
+    }catch(e:any){showAppAlert("تعذر حفظ الطلب",errText(e));}
     finally{setBusy(false);}
   };
 
@@ -1288,7 +1329,7 @@ export default function App() {
   };
 
   const runModuleAction=async(action:string)=>{
-    if(!moduleSelected?.id){Alert.alert("حدد السجل","اختر سجلاً أولاً.");return;}
+    if(!moduleSelected?.id){showAppAlert("حدد السجل","اختر سجلاً أولاً.");return;}
     const {data:{user}}=await supabase.auth.getUser();if(!user)return;
     setBusy(true);
     try{
@@ -1346,14 +1387,17 @@ export default function App() {
           const r=await supabase.rpc("close_admin_service_request",{p_request_id:moduleSelected.id});if(r.error) throw r.error;
         }
       }
-      Alert.alert("تم التنفيذ","تم حفظ الإجراء بنجاح.");
+      showAppAlert("تم التنفيذ","تم حفظ الإجراء بنجاح.");
       await loadModuleData(activeModule as any);
-    }catch(e:any){Alert.alert("تعذر تنفيذ الإجراء",errText(e));}
+    }catch(e:any){showAppAlert("تعذر تنفيذ الإجراء",errText(e));}
     finally{setBusy(false);}
   };
 
-  const refreshModule=async()=>{if(activeModule==="reports"){await openModule("reports");}else{setBusy(true);try{await loadModuleData(activeModule as any);}catch(e:any){Alert.alert("تعذر التحديث",errText(e));}finally{setBusy(false);}}};
+  const refreshModule=async()=>{if(activeModule==="reports"){await openModule("reports");}else{setBusy(true);try{await loadModuleData(activeModule as any);}catch(e:any){showAppAlert("تعذر التحديث",errText(e));}finally{setBusy(false);}}};
 
+  const moduleDestinationOptions=Array.from(new Set(moduleRows.map((r:any)=>String(pick(r,["destination","destination_name","to_location","location","route_name"],"")).trim()).filter(Boolean))).sort((a,b)=>a.localeCompare(b,"ar"));
+  const moduleDepartmentOptions=Array.from(new Set(moduleRows.map((r:any)=>String(pick(r,["department_name","department","requester_department","org_unit_name"],"")).trim()).filter(Boolean))).sort((a,b)=>a.localeCompare(b,"ar"));
+  const moduleServiceOptions=Array.from(new Set(moduleRows.map((r:any)=>String(pick(r,["service_type","service_name","request_type","case_type","_type"],"")).trim()).filter(Boolean))).sort((a,b)=>a.localeCompare(b,"ar"));
   const filteredModuleRows=moduleRows.filter((r:any)=>{
     const q=moduleSearch.trim().toLowerCase();
     const searchOk=!q||JSON.stringify(r).toLowerCase().includes(q);
@@ -1362,8 +1406,14 @@ export default function App() {
       (moduleStatusFilter==="REVIEW"&&["PENDING","OPENED","SUBMITTED","UNDER_REVIEW","SERVICES_PENDING","REVIEW_PENDING","MANAGER_APPROVED","INVESTIGATION","REFERRED","IN_PROGRESS"].includes(st)) ||
       (moduleStatusFilter==="APPROVED"&&["APPROVED","COMPLETED","CLOSED","IMPLEMENTED","ACTIVE","GOOD"].includes(st)) ||
       (moduleStatusFilter==="REJECTED"&&["REJECTED","DAMAGED"].includes(st));
-    return searchOk&&statusOk;
-  });
+    const created=parseDateValue(pick(r,["created_at","submission_date","assigned_at","updated_at"],null));
+    const from=parseDateValue(moduleFrom),to=parseDateValue(moduleTo);
+    const dateOk=(!from||created>=from)&&(!to||created<=to+86399999);
+    const destination=String(pick(r,["destination","destination_name","to_location","location","route_name"],"")).trim();
+    const service=String(pick(r,["service_type","service_name","request_type","case_type","_type"],"")).trim();
+    const department=String(pick(r,["department_name","department","requester_department","org_unit_name"],"")).trim();
+    return searchOk&&statusOk&&dateOk&&(moduleDestination==="ALL"||destination===moduleDestination)&&(moduleDepartment==="ALL"||department===moduleDepartment)&&(moduleServiceType==="ALL"||service===moduleServiceType);
+  }).sort((a:any,b:any)=>{const da=parseDateValue(pick(a,["created_at","submission_date","assigned_at","updated_at"],null)),db=parseDateValue(pick(b,["created_at","submission_date","assigned_at","updated_at"],null));return moduleSort==="OLDEST"?da-db:moduleSort==="STATUS"?String(pick(a,["status","asset_status"],"")).localeCompare(String(pick(b,["status","asset_status"],""))):db-da;});
 
   const selectModuleRow=async(r:any)=>{
     setModuleSelected(r);setModuleRelatedRows([]);
@@ -1454,7 +1504,7 @@ export default function App() {
         setSelectedAdminCycleId(cycles.find((c:any)=>c.status==="OPEN")?.id||cycles[0]?.id||"");
       }
       setScreen("performanceHub");
-    }catch(e:any){Alert.alert("تعذر تحميل تقييمات الأداء",errText(e));}
+    }catch(e:any){showAppAlert("تعذر تحميل تقييمات الأداء",errText(e));}
     finally{setBusy(false);}
   };
   const performanceCriteria=(task:any)=>{
@@ -1490,27 +1540,27 @@ export default function App() {
     return true;
   };
   const openPerformanceFormAdmin = async () => {
-    if(!isPerformanceFormAdmin){Alert.alert("غير مصرح","هذه اللوحة مخصصة لحساب 100766 فقط.");return;}
-    setBusy(true);try{await loadPerformanceFormAdmin();setFormAdminTab("ASSIGN");setFormAdminScope("INDIVIDUAL");setFormAdminSelectedEmployee(null);setFormAdminSelectedEmployees([]);setFormAdminSelectedBatch(null);setFormAdminSelectedUnit(null);setScreen("performanceFormsAdmin");}catch(e:any){Alert.alert("تعذر فتح لوحة التصنيف",errText(e));}finally{setBusy(false);}
+    if(!isPerformanceFormAdmin){showAppAlert("غير مصرح","هذه اللوحة مخصصة لحساب 100766 فقط.");return;}
+    setBusy(true);try{await loadPerformanceFormAdmin();setFormAdminTab("ASSIGN");setFormAdminScope("INDIVIDUAL");setFormAdminSelectedEmployee(null);setFormAdminSelectedEmployees([]);setFormAdminSelectedBatch(null);setFormAdminSelectedUnit(null);setScreen("performanceFormsAdmin");}catch(e:any){showAppAlert("تعذر فتح لوحة التصنيف",errText(e));}finally{setBusy(false);}
   };
   const formAdminEmployeeName=(id:string)=>{const e=formAdminEmployees.find((x:any)=>x.id===id);return e?`${e.employee_name} (${e.employee_number})`:id;};
   const formAdminUnitName=(id:string)=>String(formAdminUnits.find((x:any)=>x.id===id)?.unit_name||id);
   const getFormAdminActor=async()=>{const {data,error}=await supabase.auth.getUser();if(error)throw error;if(!data.user?.id)throw new Error("انتهت جلسة الدخول، يرجى تسجيل الدخول مجددًا.");return data.user.id;};
   const saveIndividualFormAssignment=async()=>{
-    if(!isPerformanceFormAdmin||!formAdminSelectedEmployee){Alert.alert("بيانات ناقصة","اختر الموظف أولاً.");return;}
+    if(!isPerformanceFormAdmin||!formAdminSelectedEmployee){showAppAlert("بيانات ناقصة","اختر الموظف أولاً.");return;}
     setBusy(true);try{
       const actor=await getFormAdminActor();
       const {error}=await supabase.from("employee_performance_form_assignments").upsert({employee_id:formAdminSelectedEmployee.id,form_type:formAdminFormType,assigned_by:actor,updated_by:actor},{onConflict:"employee_id"});
-      if(error)throw error;await loadPerformanceFormAdmin();Alert.alert("تم الحفظ","تم حفظ تصنيف الاستمارة للموظف. وله الأولوية على التصنيفات العامة.");
-    }catch(e:any){Alert.alert("تعذر حفظ التصنيف",errText(e));}finally{setBusy(false);}
+      if(error)throw error;await loadPerformanceFormAdmin();showAppAlert("تم الحفظ","تم حفظ تصنيف الاستمارة للموظف. وله الأولوية على التصنيفات العامة.");
+    }catch(e:any){showAppAlert("تعذر حفظ التصنيف",errText(e));}finally{setBusy(false);}
   };
   const removeIndividualFormAssignment=async(employeeId:string)=>{
-    Alert.alert("تأكيد الإلغاء","سيتم حذف التخصيص الفردي، وسيعود الموظف إلى التصنيف الموروث من المجموعة أو القسم أو الإدارة.",[
-      {text:"تراجع",style:"cancel"},{text:"إلغاء التخصيص",style:"destructive",onPress:async()=>{setBusy(true);try{const {error}=await supabase.from("employee_performance_form_assignments").delete().eq("employee_id",employeeId);if(error)throw error;await loadPerformanceFormAdmin();}catch(e:any){Alert.alert("تعذر الإلغاء",errText(e));}finally{setBusy(false);}}}
+    showAppAlert("تأكيد الإلغاء","سيتم حذف التخصيص الفردي، وسيعود الموظف إلى التصنيف الموروث من المجموعة أو القسم أو الإدارة.",[
+      {text:"تراجع",style:"cancel"},{text:"إلغاء التخصيص",style:"destructive",onPress:async()=>{setBusy(true);try{const {error}=await supabase.from("employee_performance_form_assignments").delete().eq("employee_id",employeeId);if(error)throw error;await loadPerformanceFormAdmin();}catch(e:any){showAppAlert("تعذر الإلغاء",errText(e));}finally{setBusy(false);}}}
     ]);
   };
   const saveFormGroup=async()=>{
-    if(!isPerformanceFormAdmin||!formAdminSelectedEmployees.length){Alert.alert("بيانات ناقصة","حدد موظفًا واحدًا على الأقل للمجموعة.");return;}
+    if(!isPerformanceFormAdmin||!formAdminSelectedEmployees.length){showAppAlert("بيانات ناقصة","حدد موظفًا واحدًا على الأقل للمجموعة.");return;}
     setBusy(true);try{
       const actor=await getFormAdminActor();
       const name=formAdminBatchName.trim()||`مجموعة ${new Date().toLocaleDateString("ar-YE")}`;
@@ -1523,26 +1573,26 @@ export default function App() {
       const members=formAdminSelectedEmployees.map(employee_id=>({batch_id:batch.id,employee_id,is_active:true,assigned_by:actor,updated_by:actor}));
       const {error:membersError}=await supabase.from("performance_form_assignment_batch_members").insert(members);
       if(membersError)throw membersError;
-      setFormAdminSelectedEmployees([]);setFormAdminBatchName("");await loadPerformanceFormAdmin();Alert.alert("تم الحفظ",`تم إنشاء المجموعة وإسناد الاستمارة إلى ${members.length} موظفًا.`);
-    }catch(e:any){Alert.alert("تعذر إنشاء المجموعة",errText(e));}finally{setBusy(false);}
+      setFormAdminSelectedEmployees([]);setFormAdminBatchName("");await loadPerformanceFormAdmin();showAppAlert("تم الحفظ",`تم إنشاء المجموعة وإسناد الاستمارة إلى ${members.length} موظفًا.`);
+    }catch(e:any){showAppAlert("تعذر إنشاء المجموعة",errText(e));}finally{setBusy(false);}
   };
   const updateFormGroup=async(batch:any,patch:any)=>{
-    if(!isPerformanceFormAdmin)return;setBusy(true);try{const actor=await getFormAdminActor();const {error}=await supabase.from("performance_form_assignment_batches").update({...patch,updated_by:actor}).eq("id",batch.id);if(error)throw error;await loadPerformanceFormAdmin();setFormAdminSelectedBatch(null);Alert.alert("تم التحديث","تم تحديث المجموعة.");}catch(e:any){Alert.alert("تعذر تحديث المجموعة",errText(e));}finally{setBusy(false);}
+    if(!isPerformanceFormAdmin)return;setBusy(true);try{const actor=await getFormAdminActor();const {error}=await supabase.from("performance_form_assignment_batches").update({...patch,updated_by:actor}).eq("id",batch.id);if(error)throw error;await loadPerformanceFormAdmin();setFormAdminSelectedBatch(null);showAppAlert("تم التحديث","تم تحديث المجموعة.");}catch(e:any){showAppAlert("تعذر تحديث المجموعة",errText(e));}finally{setBusy(false);}
   };
   const saveFormUnitRule=async()=>{
-    if(!isPerformanceFormAdmin||!formAdminSelectedUnit){Alert.alert("بيانات ناقصة","اختر القسم أو الإدارة.");return;}
+    if(!isPerformanceFormAdmin||!formAdminSelectedUnit){showAppAlert("بيانات ناقصة","اختر القسم أو الإدارة.");return;}
     const scope=formAdminSelectedUnit.unit_type==="DEPARTMENT"?"DEPARTMENT":"ADMINISTRATION";
     setBusy(true);try{
       const actor=await getFormAdminActor();
       const existing=formAdminRules.find((r:any)=>r.org_unit_id===formAdminSelectedUnit.id);
       const payload={scope_type:scope,org_unit_id:formAdminSelectedUnit.id,form_type:formAdminFormType,is_active:true,assigned_by:actor,updated_by:actor};
       const result=existing?await supabase.from("performance_form_assignment_rules").update({form_type:formAdminFormType,updated_by:actor}).eq("id",existing.id):await supabase.from("performance_form_assignment_rules").insert(payload);
-      if(result.error)throw result.error;await loadPerformanceFormAdmin();Alert.alert("تم الحفظ",`تم إسناد الاستمارة إلى ${formAdminSelectedUnit.unit_name}.`);
-    }catch(e:any){Alert.alert("تعذر حفظ قاعدة التصنيف",errText(e));}finally{setBusy(false);}
+      if(result.error)throw result.error;await loadPerformanceFormAdmin();showAppAlert("تم الحفظ",`تم إسناد الاستمارة إلى ${formAdminSelectedUnit.unit_name}.`);
+    }catch(e:any){showAppAlert("تعذر حفظ قاعدة التصنيف",errText(e));}finally{setBusy(false);}
   };
   const deactivateFormUnitRule=async(rule:any)=>{
-    Alert.alert("تأكيد الإلغاء","سيتم إيقاف قاعدة التصنيف، وسيعود الموظفون إلى التصنيف الأعلى أولوية إن وجد.",[
-      {text:"تراجع",style:"cancel"},{text:"إيقاف القاعدة",style:"destructive",onPress:async()=>{setBusy(true);try{const actor=await getFormAdminActor();const {error}=await supabase.from("performance_form_assignment_rules").update({is_active:false,updated_by:actor}).eq("id",rule.id);if(error)throw error;await loadPerformanceFormAdmin();}catch(e:any){Alert.alert("تعذر الإيقاف",errText(e));}finally{setBusy(false);}}}
+    showAppAlert("تأكيد الإلغاء","سيتم إيقاف قاعدة التصنيف، وسيعود الموظفون إلى التصنيف الأعلى أولوية إن وجد.",[
+      {text:"تراجع",style:"cancel"},{text:"إيقاف القاعدة",style:"destructive",onPress:async()=>{setBusy(true);try{const actor=await getFormAdminActor();const {error}=await supabase.from("performance_form_assignment_rules").update({is_active:false,updated_by:actor}).eq("id",rule.id);if(error)throw error;await loadPerformanceFormAdmin();}catch(e:any){showAppAlert("تعذر الإيقاف",errText(e));}finally{setBusy(false);}}}
     ]);
   };
   const loadPerformanceCycles = async () => {
@@ -1561,14 +1611,14 @@ export default function App() {
     return rows;
   };
   const openPerformanceCyclesAdmin = async () => {
-    if(!systemAdmin){Alert.alert("غير مصرح","إدارة الدورات متاحة لمسؤول النظام فقط.");return;}
+    if(!systemAdmin){showAppAlert("غير مصرح","إدارة الدورات متاحة لمسؤول النظام فقط.");return;}
     setBusy(true);
     try{
       const rows=await loadPerformanceCycles();
       const chosen=rows.find((c:any)=>c.status==="OPEN")||rows[0];
       if(chosen){setSelectedAdminCycleId(chosen.id);setCycleEditStart(formatDateOnly(chosen.start_date));setCycleEditEnd(formatDateOnly(chosen.end_date));}
       setScreen("performanceCyclesAdmin");
-    }catch(e:any){Alert.alert("تعذر تحميل الدورات",errText(e));}
+    }catch(e:any){showAppAlert("تعذر تحميل الدورات",errText(e));}
     finally{setBusy(false);}
   };
   const selectAdminCycle = (cycle:any) => {
@@ -1579,9 +1629,9 @@ export default function App() {
   const savePerformanceCycleDates = async () => {
     if(!systemAdmin || !selectedAdminCycleId) return;
     const start=dateInputToIso(cycleEditStart),end=dateInputToIso(cycleEditEnd,true);
-    if(!start||!end){Alert.alert("صيغة التاريخ","اكتب التاريخ بصيغة يوم/شهر/سنة.");return;}
-    if(new Date(end)<new Date(start)){Alert.alert("تاريخ غير صحيح","تاريخ النهاية يجب أن يكون بعد تاريخ البداية.");return;}
-    Alert.alert("تأكيد تعديل الفترة","سيتم تعديل تاريخ بداية ونهاية الدورة المحددة فقط، دون إعادة توزيع التكليفات.",[
+    if(!start||!end){showAppAlert("صيغة التاريخ","اكتب التاريخ بصيغة يوم/شهر/سنة.");return;}
+    if(new Date(end)<new Date(start)){showAppAlert("تاريخ غير صحيح","تاريخ النهاية يجب أن يكون بعد تاريخ البداية.");return;}
+    showAppAlert("تأكيد تعديل الفترة","سيتم تعديل تاريخ بداية ونهاية الدورة المحددة فقط، دون إعادة توزيع التكليفات.",[
       {text:"تراجع",style:"cancel"},
       {text:"حفظ التواريخ",onPress:async()=>{
         setBusy(true);
@@ -1594,16 +1644,16 @@ export default function App() {
           });
           if(error) throw error;
           await loadPerformanceCycles();
-          Alert.alert("تم التحديث","تم تعديل فترة الدورة. لم تتغير التكليفات.");
-        }catch(e:any){Alert.alert("تعذر تعديل الدورة",errText(e));}
+          showAppAlert("تم التحديث","تم تعديل فترة الدورة. لم تتغير التكليفات.");
+        }catch(e:any){showAppAlert("تعذر تعديل الدورة",errText(e));}
         finally{setBusy(false);}
       }}
     ]);
   };
   const closePerformanceCycle = async (cycle:any) => {
     if(!systemAdmin || !cycle?.id) return;
-    if(cycle.status==="CLOSED"){Alert.alert("الدورة مغلقة","هذه الدورة مغلقة بالفعل.");return;}
-    Alert.alert("تأكيد إغلاق الدورة","سيتم إغلاق الدورة ومنع إرسال تقييمات جديدة فيها. لن تُحذف الدورة أو نتائجها، ولن تُعاد فتحها تلقائيًا.",[
+    if(cycle.status==="CLOSED"){showAppAlert("الدورة مغلقة","هذه الدورة مغلقة بالفعل.");return;}
+    showAppAlert("تأكيد إغلاق الدورة","سيتم إغلاق الدورة ومنع إرسال تقييمات جديدة فيها. لن تُحذف الدورة أو نتائجها، ولن تُعاد فتحها تلقائيًا.",[
       {text:"تراجع",style:"cancel"},
       {text:"إغلاق الدورة",style:"destructive",onPress:async()=>{
         setBusy(true);
@@ -1616,8 +1666,8 @@ export default function App() {
           });
           if(error) throw error;
           await loadPerformanceCycles();
-          Alert.alert("تم الإغلاق","تم إغلاق الدورة مع الاحتفاظ بجميع بياناتها.");
-        }catch(e:any){Alert.alert("تعذر إغلاق الدورة",errText(e));}
+          showAppAlert("تم الإغلاق","تم إغلاق الدورة مع الاحتفاظ بجميع بياناتها.");
+        }catch(e:any){showAppAlert("تعذر إغلاق الدورة",errText(e));}
         finally{setBusy(false);}
       }}
     ]);
@@ -1640,12 +1690,12 @@ export default function App() {
       setAdminCycleEvaluators(normalizePerformanceRows(evaluators.data));
       setAdminReportTab("SUMMARY");
       setScreen("performanceReportsAdmin");
-    }catch(e:any){Alert.alert("تعذر تحميل تقارير الدورة",errText(e));}
+    }catch(e:any){showAppAlert("تعذر تحميل تقارير الدورة",errText(e));}
     finally{setBusy(false);}
   };
   const escapeExcelXml=(value:any)=>String(value??"").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/\"/g,"&quot;").replace(/'/g,"&apos;");
   const exportPerformanceRows = async (rows:any[],columns:[string,string][],filename:string) => {
-    if(!rows.length){Alert.alert("لا توجد بيانات","لا توجد بيانات لتصديرها في هذا التقرير.");return;}
+    if(!rows.length){showAppAlert("لا توجد بيانات","لا توجد بيانات لتصديرها في هذا التقرير.");return;}
     try{
       const cell=(value:any)=>{
         const normalized=value&&typeof value==="object"?JSON.stringify(value):value;
@@ -1662,8 +1712,8 @@ export default function App() {
       const path=(FileSystem.cacheDirectory||"")+`${filename}_${Date.now()}.xls`;
       await FileSystem.writeAsStringAsync(path,workbook,{encoding:FileSystem.EncodingType.UTF8});
       if(await Sharing.isAvailableAsync()) await Sharing.shareAsync(path,{mimeType:"application/vnd.ms-excel",dialogTitle:"تصدير ملف Excel لتقييم الأداء"});
-      else Alert.alert("تم إنشاء الملف",path);
-    }catch(e:any){Alert.alert("تعذر تصدير التقرير",errText(e));}
+      else showAppAlert("تم إنشاء الملف",path);
+    }catch(e:any){showAppAlert("تعذر تصدير التقرير",errText(e));}
   };
   const exportPerformanceCriteriaRows = async () => {
     const rows=adminCycleEmployees.flatMap((e:any)=>asArray(e.criteria_details).map((c:any)=>({
@@ -1716,17 +1766,17 @@ export default function App() {
   const submitPerformanceTask=async()=>{
     if(!selectedPerformanceTask){return;}
     const criteria=performanceCriteria(selectedPerformanceTask);
-    if(!criteria.length){Alert.alert("تعذر فتح التقييم","لا توجد معايير تقييم مرتبطة بهذه المهمة.");return;}
+    if(!criteria.length){showAppAlert("تعذر فتح التقييم","لا توجد معايير تقييم مرتبطة بهذه المهمة.");return;}
     const missing=criteria.filter((c:any)=>performanceAnswers[String(pick(c,["criterion_id","id","criterionId"],""))]===undefined);
-    if(missing.length){Alert.alert("التقييم غير مكتمل",`يرجى الإجابة عن جميع المعايير. المتبقي: ${missing.length}`);return;}
+    if(missing.length){showAppAlert("التقييم غير مكتمل",`يرجى الإجابة عن جميع المعايير. المتبقي: ${missing.length}`);return;}
     const assignmentId=String(pick(selectedPerformanceTask,["assignment_id","evaluator_assignment_id","id"],""));
-    if(!assignmentId){Alert.alert("تعذر الإرسال","لم يتم العثور على رقم تكليف التقييم.");return;}
+    if(!assignmentId){showAppAlert("تعذر الإرسال","لم يتم العثور على رقم تكليف التقييم.");return;}
     const payload=criteria.map((c:any)=>({criterion_id:pick(c,["criterion_id","id","criterionId"],null),score:performanceAnswers[String(pick(c,["criterion_id","id","criterionId"],""))]}));
     setBusy(true);
     try{
       const {error}=await supabase.rpc("submit_performance_evaluation",{p_assignment_id:assignmentId,p_answers:payload});
       if(error) throw error;
-      Alert.alert("تم إرسال التقييم","تم حفظ تقييمك بنجاح.");
+      showAppAlert("تم إرسال التقييم","تم حفظ تقييمك بنجاح.");
       const [tasksReload,statusReload,resultsReload,detailsReload]=await Promise.all([
         supabase.rpc("get_my_performance_tasks"),
         supabase.rpc("get_my_performance_cycle_status"),
@@ -1739,30 +1789,30 @@ export default function App() {
       setPerformanceResults(normalizePerformanceRows(resultsReload.data));
       setPerformanceResultDetails(normalizePerformanceRows(detailsReload.data));
       setSelectedPerformanceTask(null);setPerformanceAnswers({});setScreen("performanceHub");
-    }catch(e:any){Alert.alert("تعذر إرسال التقييم",errText(e));}
+    }catch(e:any){showAppAlert("تعذر إرسال التقييم",errText(e));}
     finally{setBusy(false);}
   };
   const createPerformanceCycle=async()=>{
-    if(!systemAdmin){Alert.alert("غير مصرح","إنشاء دورات التقييم متاح لمسؤول النظام فقط.");return;}
-    if(!performanceCycleName.trim()||!performanceStartDate.trim()||!performanceEndDate.trim()){Alert.alert("بيانات ناقصة","أدخل اسم الدورة وتاريخ البداية والنهاية.");return;}
+    if(!systemAdmin){showAppAlert("غير مصرح","إنشاء دورات التقييم متاح لمسؤول النظام فقط.");return;}
+    if(!performanceCycleName.trim()||!performanceStartDate.trim()||!performanceEndDate.trim()){showAppAlert("بيانات ناقصة","أدخل اسم الدورة وتاريخ البداية والنهاية.");return;}
     const start=dateInputToIso(performanceStartDate),end=dateInputToIso(performanceEndDate,true);
-    if(!start||!end){Alert.alert("صيغة التاريخ","اكتب التاريخ بصيغة يوم/شهر/سنة، مثال 01/01/2027.");return;}
-    if(new Date(end)<new Date(start)){Alert.alert("تاريخ غير صحيح","تاريخ النهاية يجب أن يكون بعد تاريخ البداية.");return;}
-    Alert.alert("تأكيد إنشاء الدورة","سيتم إنشاء دورة وتوزيع مهام التقييم فورًا على الموظفين وفق البيانات الحالية. هل تريد المتابعة؟",[
+    if(!start||!end){showAppAlert("صيغة التاريخ","اكتب التاريخ بصيغة يوم/شهر/سنة، مثال 01/01/2027.");return;}
+    if(new Date(end)<new Date(start)){showAppAlert("تاريخ غير صحيح","تاريخ النهاية يجب أن يكون بعد تاريخ البداية.");return;}
+    showAppAlert("تأكيد إنشاء الدورة","سيتم إنشاء دورة وتوزيع مهام التقييم فورًا على الموظفين وفق البيانات الحالية. هل تريد المتابعة؟",[
       {text:"إلغاء",style:"cancel"},
       {text:"إنشاء الدورة",onPress:async()=>{
         setBusy(true);
         try{
           const {error}=await supabase.rpc("create_performance_cycle",{p_cycle_name:performanceCycleName.trim(),p_evaluation_type:performanceType,p_start_date:start.slice(0,10),p_end_date:end.slice(0,10)});
           if(error) throw error;
-          Alert.alert("تم إنشاء الدورة","تم إنشاء دورة التقييم وتوزيع المهام.");
+          showAppAlert("تم إنشاء الدورة","تم إنشاء دورة التقييم وتوزيع المهام.");
           setPerformanceCycleName("");setPerformanceStartDate("");setPerformanceEndDate("");
           const [t,r]=await Promise.all([supabase.rpc("get_my_performance_tasks"),supabase.rpc("get_my_performance_results")]);
           if(!t.error)setPerformanceTasks(normalizePerformanceRows(t.data));if(!r.error)setPerformanceResults(normalizePerformanceRows(r.data));
 const refreshedCycles=await loadPerformanceCycles();
           const activeCycle=refreshedCycles.find((c:any)=>c.status==="OPEN");
           if(activeCycle) setSelectedAdminCycleId(activeCycle.id);
-        }catch(e:any){Alert.alert("تعذر إنشاء الدورة",errText(e));}
+        }catch(e:any){showAppAlert("تعذر إنشاء الدورة",errText(e));}
         finally{setBusy(false);}
       }}
     ]);
@@ -1792,7 +1842,7 @@ const refreshedCycles=await loadPerformanceCycles();
         {canSeeEmployeeRequestsHub && <MainSectionCard icon="clipboard-outline" title="طلبات الموظفين" badge={employeeRequests.manager.length+employeeRequests.services.length+employeeRequests.review.length} text="متابعة واعتماد طلبات العهد، التصاريح، الشكاوى، التظلمات، والمقترحات." onPress={async()=>{
           setRequestHubTab("ALL");setRequestHubStatus("ALL");setScreen("employeeRequestsHub");await loadRequestHub();await loadEmployeeRequests();
         }}/>}
-        {(systemAdmin||permissions.SURVEYS_VIEW||permissions.SURVEYS_MANAGE)&&<MainSectionCard icon="stats-chart-outline" title="الاستبيانات" badge={pendingCounts.surveys} text="المشاركة في الاستبيانات ومتابعة فترات الفتح والإغلاق." onPress={async()=>{setBusy(true);try{const list=await loadCatalog();await loadSurveyParticipation(list,employee?.employee_number);setSurveyTab("mine");setScreen("surveyHub");if(employee?.is_survey_admin) await loadAdmin(adminSurveyId,employee?.employee_number);}catch(e:any){Alert.alert("تعذر تحميل الاستبيانات",errText(e));}finally{setBusy(false);}}}/>}
+        {(systemAdmin||permissions.SURVEYS_VIEW||permissions.SURVEYS_MANAGE)&&<MainSectionCard icon="stats-chart-outline" title="الاستبيانات" badge={pendingCounts.surveys} text="المشاركة في الاستبيانات ومتابعة فترات الفتح والإغلاق." onPress={async()=>{setBusy(true);try{const list=await loadCatalog();await loadSurveyParticipation(list,employee?.employee_number);setSurveyTab("mine");setScreen("surveyHub");if(employee?.is_survey_admin) await loadAdmin(adminSurveyId,employee?.employee_number);}catch(e:any){showAppAlert("تعذر تحميل الاستبيانات",errText(e));}finally{setBusy(false);}}}/>}
         <MainSectionCard icon="ribbon-outline" title="تقييمات الأداء" badge={performanceTasks.length} text="التقييم السنوي، الموظف المثالي، الجندي المجهول، وتقييم العمال والموظف الجديد." onPress={openPerformance}/>
         {(systemAdmin||["GRIEVANCES_VIEW","GRIEVANCES_CREATE","GRIEVANCES_MANAGE","GRIEVANCES_INVESTIGATE","GRIEVANCES_DECIDE"].some(k=>permissions[k]))&&<MainSectionCard icon="alert-circle-outline" title="الشكاوى والتظلمات" badge={pendingCounts.grievances} text="تقديم ومتابعة الشكاوى والتظلمات." onPress={()=>openModule("grievances")}/>}
         {(systemAdmin||["IDEAS_VIEW","IDEAS_CREATE","IDEAS_REVIEW","IDEAS_IMPLEMENT"].some(k=>permissions[k]))&&<MainSectionCard icon="bulb-outline" title="المقترحات" badge={pendingCounts.suggestions} text="تقديم المقترحات ومتابعة التقييم والتنفيذ." onPress={()=>openModule("suggestions")}/>}
@@ -1819,7 +1869,7 @@ const refreshedCycles=await loadPerformanceCycles();
           const participated=surveyParticipation[sv.id]===true;
           const open=dateOpen(sv.period);
           const days=surveyDaysLeft(sv.period);
-          return <Pressable key={sv.id} style={[s.surveyCard,{backgroundColor:participated?"#E7E8EA":(open?"#DDF3E4":"#EDEDED"),borderWidth:1,borderColor:participated?"#D1D4D8":(open?"#9ACDA9":"#D9DDE2"),minHeight:112,justifyContent:"center"}]} onPress={()=>{if(participated){Alert.alert("مشاركة سابقة","لقد شاركت معنا سابقاً.");return;}chooseSurvey(sv);}}>
+          return <Pressable key={sv.id} style={[s.surveyCard,{backgroundColor:participated?"#E7E8EA":(open?"#DDF3E4":"#EDEDED"),borderWidth:1,borderColor:participated?"#D1D4D8":(open?"#9ACDA9":"#D9DDE2"),minHeight:112,justifyContent:"center"}]} onPress={()=>{if(participated){showAppAlert("مشاركة سابقة","لقد شاركت معنا سابقاً.");return;}chooseSurvey(sv);}}>
             <Text style={s.surveyTitle}>{index+1} - {sv.survey_name}</Text>
             <Text style={[s.sub,{marginBottom:5}]}>{sv.description||`${sv.questions?.length||0} سؤالاً`}</Text>
             <Text style={[s.status,{fontWeight:"900",color:participated?"#666":(open?"#176B39":"#68727D")}]}>{participated?"شكراً على مشاركتك":(open?(days===null?"الاستبيان مفتوح للمشاركة":`سينتهي الاستبيان بعد ${days} ${days===1?"يوم":days===2?"يومين":"أيام"}`):"الاستبيان غير متاح حالياً")}</Text>
@@ -1862,7 +1912,7 @@ const refreshedCycles=await loadPerformanceCycles();
         {!performanceTasks.some((t:any)=>String(pick(t,["evaluator_role","role"],""))===selectedPerformanceTaskRole&&!String(pick(t,["status","assignment_status"],"")).toUpperCase().includes("SUBMITTED"))&&<Text style={s.empty}>لا توجد مهام غير منجزة ضمن هذا الخيار حاليًا.</Text>}
       </View>
       <View style={s.card}><Text style={s.title}>نتائج تقييماتي</Text><Text style={s.sub}>تعرض النتائج الخاصة بك فقط، وفق ضوابط السرية والحد الأدنى للمشاركات.</Text>
-        <Btn title="عرض النتائج المتاحة" secondary onPress={async()=>{setBusy(true);try{const {data,error}=await supabase.rpc("get_my_performance_results");if(error)throw error;setPerformanceResults(normalizePerformanceRows(data));setScreen("performanceResults");}catch(e:any){Alert.alert("تعذر تحميل النتائج",errText(e));}finally{setBusy(false);}}}/>
+        <Btn title="عرض النتائج المتاحة" secondary onPress={async()=>{setBusy(true);try{const {data,error}=await supabase.rpc("get_my_performance_results");if(error)throw error;setPerformanceResults(normalizePerformanceRows(data));setScreen("performanceResults");}catch(e:any){showAppAlert("تعذر تحميل النتائج",errText(e));}finally{setBusy(false);}}}/>
       </View>
       {systemAdmin&&<View style={s.card}><Text style={s.title}>إنشاء دورة تقييم جديدة</Text><Text style={s.sub}>هذه العملية تنشئ الدورة وتوزع المهام فورًا. لا تنشئ دورة تجريبية على الموظفين دون التأكد من البيانات والفترة.</Text>
         <Field label="اسم الدورة" value={performanceCycleName} onChangeText={setPerformanceCycleName} placeholder="مثال: تقييم الأداء السنوي 2027"/>
@@ -1875,7 +1925,7 @@ const refreshedCycles=await loadPerformanceCycles();
     </ScrollView>}
 
     {screen==="performanceCyclesAdmin" && systemAdmin && <ScrollView contentContainerStyle={[s.container,{paddingBottom:105}]} keyboardShouldPersistTaps="handled">
-      <View style={s.screenTopBar}><Pressable onPress={()=>setScreen("performanceHub")} style={s.backCircle}><Ionicons name="arrow-forward" size={25} color={C.text}/></Pressable><Text style={s.screenTopTitle}>إدارة دورات التقييم</Text><Pressable onPress={async()=>{setBusy(true);try{await loadPerformanceCycles();}catch(e:any){Alert.alert("تعذر التحديث",errText(e));}finally{setBusy(false);}}} style={s.backCircle}><Ionicons name="refresh" size={22} color={C.primary}/></Pressable></View>
+      <View style={s.screenTopBar}><Pressable onPress={()=>setScreen("performanceHub")} style={s.backCircle}><Ionicons name="arrow-forward" size={25} color={C.text}/></Pressable><Text style={s.screenTopTitle}>إدارة دورات التقييم</Text><Pressable onPress={async()=>{setBusy(true);try{await loadPerformanceCycles();}catch(e:any){showAppAlert("تعذر التحديث",errText(e));}finally{setBusy(false);}}} style={s.backCircle}><Ionicons name="refresh" size={22} color={C.primary}/></Pressable></View>
       <View style={s.card}><Text style={s.title}>الدورات المسجلة</Text><Text style={s.sub}>الدورة المفتوحة هي الدورة النشطة للمهام. إغلاق الدورة يمنع إرسال تقييمات جديدة ولا يحذف نتائجها.</Text>
         {performanceCycles.map((cycle:any)=><Pressable key={cycle.id} onPress={()=>selectAdminCycle(cycle)} style={[s.responseCard,selectedAdminCycleId===cycle.id&&{borderColor:C.primary,borderWidth:2}]}>
           <View style={s.rowBetween}><Text style={s.responseTitle}>{cycle.cycle_name}</Text><Text style={[s.status,{fontWeight:"900",color:cycle.status==="OPEN"?C.success:cycle.status==="CLOSED"?C.muted:C.orange}]}>{cycle.status==="OPEN"?"مفتوحة":cycle.status==="CLOSED"?"مغلقة":"مسودة"}</Text></View>
@@ -1966,7 +2016,7 @@ const refreshedCycles=await loadPerformanceCycles();
     </ScrollView>}
 
     {screen==="performanceFormsAdmin" && isPerformanceFormAdmin && <ScrollView contentContainerStyle={[s.container,{paddingBottom:105}]} keyboardShouldPersistTaps="handled">
-      <View style={s.screenTopBar}><Pressable onPress={()=>setScreen("performanceHub")} style={s.backCircle}><Ionicons name="arrow-forward" size={25} color={C.text}/></Pressable><Text style={s.screenTopTitle}>إدارة تصنيف الاستمارات</Text><Pressable onPress={async()=>{setBusy(true);try{await loadPerformanceFormAdmin();}catch(e:any){Alert.alert("تعذر التحديث",errText(e));}finally{setBusy(false);}}} style={s.backCircle}><Ionicons name="refresh" size={22} color={C.primary}/></Pressable></View>
+      <View style={s.screenTopBar}><Pressable onPress={()=>setScreen("performanceHub")} style={s.backCircle}><Ionicons name="arrow-forward" size={25} color={C.text}/></Pressable><Text style={s.screenTopTitle}>إدارة تصنيف الاستمارات</Text><Pressable onPress={async()=>{setBusy(true);try{await loadPerformanceFormAdmin();}catch(e:any){showAppAlert("تعذر التحديث",errText(e));}finally{setBusy(false);}}} style={s.backCircle}><Ionicons name="refresh" size={22} color={C.primary}/></Pressable></View>
       <View style={s.hero}><Text style={s.heroTitle}>لوحة مسؤول تصنيف الاستمارات</Text><Text style={s.heroSub}>حساب المسؤول: 100766 — الأولوية: فردي ثم مجموعة ثم قسم ثم إدارة</Text></View>
       <View style={s.card}><View style={{flexDirection:"row-reverse",flexWrap:"wrap",gap:7}}>{[["ASSIGN","إسناد جديد"],["CURRENT","التصنيفات الحالية"],["HISTORY","سجل التغييرات"]].map(([v,l]:any)=><Pressable key={v} onPress={()=>setFormAdminTab(v)} style={[s.chip,formAdminTab===v&&s.chipActive]}><Text style={[s.chipText,formAdminTab===v&&s.white]}>{l}</Text></Pressable>)}</View></View>
       {formAdminTab==="ASSIGN"&&<>
@@ -1986,7 +2036,7 @@ const refreshedCycles=await loadPerformanceCycles();
         <View style={s.card}><Text style={s.title}>المجموعات النشطة</Text>{formAdminBatches.map((b:any)=><View key={b.id} style={s.responseCard}><Pressable onPress={()=>{setFormAdminSelectedBatch(formAdminSelectedBatch?.id===b.id?null:b);setFormAdminFormType(b.form_type);}}><Text style={s.responseTitle}>{b.batch_name}</Text><Text style={s.status}>الاستمارة: {formTypeOptions.find(x=>x[0]===b.form_type)?.[1]||b.form_type}</Text></Pressable>{formAdminSelectedBatch?.id===b.id&&<><Text style={s.label}>تعديل نوع الاستمارة</Text><View style={s.chips}>{formTypeOptions.map(([v,l])=><Pressable key={v} onPress={()=>setFormAdminFormType(v)} style={[s.chip,formAdminFormType===v&&s.chipActive]}><Text style={[s.chipText,formAdminFormType===v&&s.white]}>{l}</Text></Pressable>)}</View><Btn title="حفظ تعديل المجموعة" onPress={()=>updateFormGroup(b,{form_type:formAdminFormType})}/><Btn title="إيقاف المجموعة" secondary onPress={()=>updateFormGroup(b,{is_active:false})}/></>}</View>)}{!formAdminBatches.length&&<Text style={s.empty}>لا توجد مجموعات نشطة.</Text>}</View>
       </>}
       {formAdminTab==="HISTORY"&&<View style={s.card}><Text style={s.title}>سجل تغييرات تصنيف الاستمارات</Text><Text style={s.sub}>آخر 100 عملية مسجلة بواسطة سجلات التدقيق.</Text>{formAdminHistory.map((h:any)=><View key={h.id||`${h.entity_table}-${h.entity_id}-${h.changed_at}`} style={s.responseCard}><Text style={s.responseTitle}>{h.operation} — {h.entity_table}</Text><Text style={s.status}>التاريخ: {formatDateOnly(h.changed_at)}</Text><Text style={s.smallMuted}>معرّف السجل: {h.entity_id}</Text><Text style={s.smallMuted}>القيم السابقة: {JSON.stringify(h.old_data||{})}</Text><Text style={s.smallMuted}>القيم الجديدة: {JSON.stringify(h.new_data||{})}</Text></View>)}{!formAdminHistory.length&&<Text style={s.empty}>لا توجد تغييرات مسجلة بعد.</Text>}</View>}
-      <Btn title="تحديث البيانات" secondary disabled={busy} onPress={async()=>{setBusy(true);try{await loadPerformanceFormAdmin();}catch(e:any){Alert.alert("تعذر التحديث",errText(e));}finally{setBusy(false);}}}/><Btn title="العودة إلى تقييمات الأداء" secondary onPress={()=>setScreen("performanceHub")}/>
+      <Btn title="تحديث البيانات" secondary disabled={busy} onPress={async()=>{setBusy(true);try{await loadPerformanceFormAdmin();}catch(e:any){showAppAlert("تعذر التحديث",errText(e));}finally{setBusy(false);}}}/><Btn title="العودة إلى تقييمات الأداء" secondary onPress={()=>setScreen("performanceHub")}/>
     </ScrollView>}
 
     {screen==="performanceTask" && <ScrollView contentContainerStyle={[s.container,{paddingBottom:105}]}>
@@ -2105,7 +2155,7 @@ const refreshedCycles=await loadPerformanceCycles();
           <Text style={[s.status,{color:r.is_active===true?C.success:C.primary}]}>{r.is_active===true?"نشط":"غير نشط"}</Text>
         </Pressable>)}
         {!filteredEmployees.length&&<Text style={s.empty}>لا توجد نتائج مطابقة للبحث.</Text>}
-        <Btn title="تحديث قائمة الموظفين" secondary disabled={busy} onPress={async()=>{setBusy(true);try{await loadEmployees();}catch(e:any){Alert.alert("تعذر التحديث",errText(e));}finally{setBusy(false);}}}/>
+        <Btn title="تحديث قائمة الموظفين" secondary disabled={busy} onPress={async()=>{setBusy(true);try{await loadEmployees();}catch(e:any){showAppAlert("تعذر التحديث",errText(e));}finally{setBusy(false);}}}/>
       </View>
       {selectedEmployeeRecord&&<View style={s.card}>
         <Text style={s.title}>بيانات الموظف المحدد</Text>
@@ -2151,6 +2201,15 @@ const refreshedCycles=await loadPerformanceCycles();
           </View>
 
           <Field label="البحث" value={moduleSearch} onChangeText={setModuleSearch} placeholder="الاسم أو الرقم أو الحالة"/>
+          <View style={s.reportFilterGrid}>
+            <DatePickerField label="من تاريخ" value={moduleFrom} onChange={setModuleFrom} rangeStart={moduleFrom} rangeEnd={moduleTo}/>
+            <DatePickerField label="إلى تاريخ" value={moduleTo} onChange={setModuleTo} rangeStart={moduleFrom} rangeEnd={moduleTo}/>
+          </View>
+          {moduleDepartmentOptions.length>0&&<PickerField label="القسم" placeholder="كل الأقسام" values={[{value:"ALL",label:"كل الأقسام"},...moduleDepartmentOptions.map((v:string)=>({value:v,label:v}))]} value={moduleDepartment} onChange={setModuleDepartment} searchable={moduleDepartmentOptions.length>5}/>}
+          {moduleDestinationOptions.length>0&&<PickerField label="الوجهة" placeholder="كل الوجهات" values={[{value:"ALL",label:"كل الوجهات"},...moduleDestinationOptions.map((v:string)=>({value:v,label:v}))]} value={moduleDestination} onChange={setModuleDestination} searchable={moduleDestinationOptions.length>5}/>}
+          {moduleServiceOptions.length>0&&<PickerField label="نوع الخدمة" placeholder="كل الأنواع" values={[{value:"ALL",label:"كل الأنواع"},...moduleServiceOptions.map((v:string)=>({value:v,label:v}))]} value={moduleServiceType} onChange={setModuleServiceType} searchable={moduleServiceOptions.length>5}/>}
+          <View style={s.sortChoices}>{[{value:"NEWEST",label:"الأحدث"},{value:"OLDEST",label:"الأقدم"},{value:"STATUS",label:"حسب الحالة"}].map(o=><Pressable key={o.value} onPress={()=>setModuleSort(o.value)} style={[s.sortChoice,moduleSort===o.value&&s.sortChoiceActive]}><Text style={[s.sortChoiceText,moduleSort===o.value&&s.sortChoiceTextActive]}>{o.label}</Text></Pressable>)}</View>
+          <View style={s.filterFooter}><Pressable style={s.resetFilterButton} onPress={()=>{setModuleSearch("");setModuleStatusFilter("ALL");setModuleFrom("");setModuleTo("");setModuleDestination("ALL");setModuleDepartment("ALL");setModuleServiceType("ALL");setModuleSort("NEWEST");}}><Text style={s.resetFilterText}>إعادة تعيين الفلاتر</Text></Pressable></View>
           {filteredModuleRows.filter((r:any)=>moduleTab==="manage" || systemAdmin || String(pick(r,["requester_employee_number","employee_number","complainant_employee_number","requester_user_id","submitted_by","created_by"],""))===String(employee?.employee_number||(employee as any)?.user_id||"") || String(r.current_holder_employee_id||"")===String((employee as any)?.id||"")).map((r:any,i:number)=>{
             const status=String(pick(r,["status","asset_status","assignment_status","condition_status"],"—"));
             const currentStage=String(pick(r,["current_stage","stage"],"—"));
@@ -2265,7 +2324,7 @@ const refreshedCycles=await loadPerformanceCycles();
 
       <View style={s.requestSearchRow}>
         <View style={s.requestSearchBox}><Ionicons name="search-outline" size={19} color={C.muted}/><TextInput value={requestHubSearch} onChangeText={setRequestHubSearch} placeholder="ابحث بالاسم أو رقم الطلب..." placeholderTextColor="#8A8F96" style={s.requestSearchInput} textAlign="right"/></View>
-        <Pressable onPress={()=>setRequestHubFilterOpen(true)} style={s.requestFilterButton}><Ionicons name="options-outline" size={20} color="#FFFFFF"/><Text style={s.requestFilterButtonText}>تصفية</Text></Pressable>
+        <Pressable onPress={()=>setRequestHubFilterOpen(true)} style={s.requestFilterButton}><Ionicons name="options-outline" size={20} color="#FFFFFF"/><Text style={s.requestFilterButtonText}>تصفية {requestHubActiveFilterCount?`(${requestHubActiveFilterCount})`:""}</Text></Pressable>
       </View>
       <View style={s.statusFilterRow}>
         {[
@@ -2447,7 +2506,7 @@ const refreshedCycles=await loadPerformanceCycles();
       {pendingCounts.grievances>0&&<View style={s.card}><Text style={s.title}>الشكاوى والتظلمات</Text><Text style={s.sub}>يوجد {pendingCounts.grievances} سجل يحتاج إلى متابعة.</Text><Btn title="فتح الشكاوى" secondary onPress={()=>openModule("grievances")}/></View>}
       {pendingCounts.suggestions>0&&<View style={s.card}><Text style={s.title}>المقترحات</Text><Text style={s.sub}>يوجد {pendingCounts.suggestions} مقترحاً يحتاج إلى متابعة.</Text><Btn title="فتح المقترحات" secondary onPress={()=>openModule("suggestions")}/></View>}
       {pendingCounts.services>0&&<View style={s.card}><Text style={s.title}>الخدمات الإدارية</Text><Text style={s.sub}>يوجد {pendingCounts.services} طلب خدمة يحتاج إلى متابعة.</Text><Btn title="فتح الخدمات" secondary onPress={()=>openModule("services")}/></View>}
-      {pendingCounts.surveys>0&&<View style={s.card}><Text style={s.title}>الاستبيانات</Text><Text style={s.sub}>توجد {pendingCounts.surveys} فترة/إجراء متاح للمراجعة.</Text><Btn title="فتح الاستبيانات" secondary onPress={async()=>{setBusy(true);try{await loadCatalog();setSurveyTab("manage");setScreen("surveyHub");}catch(e:any){Alert.alert("تعذر الفتح",errText(e));}finally{setBusy(false);}}}/></View>}
+      {pendingCounts.surveys>0&&<View style={s.card}><Text style={s.title}>الاستبيانات</Text><Text style={s.sub}>توجد {pendingCounts.surveys} فترة/إجراء متاح للمراجعة.</Text><Btn title="فتح الاستبيانات" secondary onPress={async()=>{setBusy(true);try{await loadCatalog();setSurveyTab("manage");setScreen("surveyHub");}catch(e:any){showAppAlert("تعذر الفتح",errText(e));}finally{setBusy(false);}}}/></View>}
       {!pendingCounts.grievances&&!pendingCounts.suggestions&&!pendingCounts.services&&!pendingCounts.surveys&&<View style={s.card}><Text style={s.empty}>لا توجد إجراءات معلقة حالياً.</Text></View>}
       <Btn title="تحديث الإشعارات" secondary disabled={busy} onPress={loadPendingCounts}/>
     </ScrollView>}
@@ -2498,19 +2557,13 @@ const refreshedCycles=await loadPerformanceCycles();
           <Text style={s.label}>{selectedOrgPositionCode==="ADMIN_MANAGER"?"المسؤول الحالي: مدير الإدارة":"المسؤول الحالي: رئيس القسم"}</Text>
           {selectedOrgPositionEmployee?<><Text style={s.responseTitle}>{selectedOrgPositionEmployee.employee_name} — {selectedOrgPositionEmployee.employee_number}</Text><Text style={s.smallMuted}>منذ: {formatDateOnly(selectedOrgPosition.valid_from)}</Text><Btn title="إلغاء تعيين المسؤول الحالي" secondary disabled={busy} onPress={removeOrgPosition}/></>:<Text style={s.empty}>لا يوجد مسؤول معيّن لهذه الوحدة حاليًا.</Text>}
         </View>
-        <Text style={s.label}>البحث عن موظف لتعيينه</Text>
-        <TextInput value={orgPositionSearch} onChangeText={setOrgPositionSearch} style={s.input} placeholder="ابحث بالاسم أو الرقم الوظيفي" placeholderTextColor="#9AA3AD" textAlign="right"/>
-        <View style={s.dropdownPanel}><ScrollView nestedScrollEnabled style={s.dropdownList} keyboardShouldPersistTaps="handled">{orgPositionEmployeeResults.map((emp:any)=><Pressable key={emp.id} onPress={()=>setOrgSelectedPositionEmployee(emp)} style={[s.dropdownOption,orgSelectedPositionEmployee?.id===emp.id&&s.dropdownOptionActive]}><Text style={s.dropdownOptionText}>{emp.employee_name} — {emp.employee_number}</Text><Text style={s.smallMuted}>{emp.job_title||"المسمى الوظيفي غير محدد"}</Text></Pressable>)}{!orgPositionEmployeeResults.length&&<Text style={s.empty}>لا توجد نتائج مطابقة.</Text>}</ScrollView></View>
+        <PickerField label="البحث عن موظف لتعيينه" placeholder="ابحث واختر الموظف" values={orgPositionEmployeeResults.map((emp:any)=>({value:String(emp.id),label:`${emp.employee_name} — ${emp.employee_number}`,description:emp.job_title||"المسمى الوظيفي غير محدد"}))} value={String(orgSelectedPositionEmployee?.id||"")} onChange={(id)=>setOrgSelectedPositionEmployee(orgPositionEmployeeResults.find((emp:any)=>String(emp.id)===id)||null)} searchable/>
         {orgSelectedPositionEmployee&&<View style={s.selectedPanel}><Text style={s.responseTitle}>الموظف المختار: {orgSelectedPositionEmployee.employee_name} — {orgSelectedPositionEmployee.employee_number}</Text><Btn title={selectedOrgPositionCode==="ADMIN_MANAGER"?"تعيين مدير الإدارة":"تعيين رئيس القسم"} disabled={busy} onPress={saveOrgPosition}/></View>}
       </View>}
       {selectedOrgUnit?.unit_type==="DEPARTMENT"&&<View style={s.card}>
         <Text style={s.title}>موظفو قسم {selectedOrgUnit.unit_name}</Text>
         <Text style={s.sub}>اختر موظفًا لربطه بهذا القسم. إذا كان مرتبطًا بقسم آخر فسيُنقل مباشرة إلى القسم المحدد.</Text>
-        <TextInput value={orgDepartmentSearch} onChangeText={setOrgDepartmentSearch} style={s.input} placeholder="ابحث عن موظف بالاسم أو الرقم" placeholderTextColor="#9AA3AD" textAlign="right"/>
-        <View style={s.dropdownPanel}><ScrollView nestedScrollEnabled style={s.dropdownList} keyboardShouldPersistTaps="handled">{orgDepartmentEmployeeResults.map((emp:any)=>{
-          const currentUnit=orgUnitName(emp.org_unit_id);const already=emp.org_unit_id===selectedOrgUnit.id;
-          return <Pressable key={emp.id} onPress={()=>setOrgSelectedDepartmentEmployee(emp)} style={[s.dropdownOption,orgSelectedDepartmentEmployee?.id===emp.id&&s.dropdownOptionActive]}><Text style={s.dropdownOptionText}>{emp.employee_name} — {emp.employee_number}</Text><Text style={s.smallMuted}>{already?"مرتبط بهذا القسم":`القسم الحالي: ${currentUnit}`}</Text></Pressable>;
-        })}{!orgDepartmentEmployeeResults.length&&<Text style={s.empty}>لا توجد نتائج مطابقة.</Text>}</ScrollView></View>
+        <PickerField label="الموظف" placeholder="ابحث واختر موظفًا لربطه بالقسم" values={orgDepartmentEmployeeResults.map((emp:any)=>({value:String(emp.id),label:`${emp.employee_name} — ${emp.employee_number}`,description:emp.org_unit_id===selectedOrgUnit.id?"مرتبط بهذا القسم":`القسم الحالي: ${orgUnitName(emp.org_unit_id)}`}))} value={String(orgSelectedDepartmentEmployee?.id||"")} onChange={(id)=>setOrgSelectedDepartmentEmployee(orgDepartmentEmployeeResults.find((emp:any)=>String(emp.id)===id)||null)} searchable/>
         {orgSelectedDepartmentEmployee&&<View style={s.selectedPanel}><Text style={s.responseTitle}>{orgSelectedDepartmentEmployee.employee_name} — {orgSelectedDepartmentEmployee.employee_number}</Text><Text style={s.smallMuted}>القسم الحالي: {orgUnitName(orgSelectedDepartmentEmployee.org_unit_id)}</Text><Btn title="ربط / نقل الموظف إلى هذا القسم" disabled={busy||orgSelectedDepartmentEmployee.org_unit_id===selectedOrgUnit.id} onPress={assignOrgEmployeeToDepartment}/></View>}
         <Text style={s.sectionTitle}>الموظفون المرتبطون بالقسم ({orgEmployeesInSelectedDepartment.length})</Text>
         {orgEmployeesInSelectedDepartment.slice(0,250).map((emp:any)=>{const direct=orgDirectManagers.find((m:any)=>m.employee_number===emp.employee_number);return <View key={emp.id} style={[s.responseCard,{flexDirection:"row-reverse",alignItems:"center",justifyContent:"space-between",gap:8}]}><View style={{flex:1}}><Text style={s.responseTitle}>{emp.employee_name}</Text><Text style={s.smallMuted}>{emp.employee_number} — {emp.job_title||"المسمى غير محدد"}</Text><Text style={s.smallMuted}>{direct?`المسؤول المباشر: ${direct.direct_manager_name} (${direct.direct_manager_number})`:"المسؤول المباشر غير محدد بعد"}</Text></View><Pressable onPress={()=>removeOrgEmployeeFromDepartment(emp)} style={s.smallAction}><Text style={s.smallActionText}>فك الارتباط</Text></Pressable></View>;})}
@@ -2522,13 +2575,7 @@ const refreshedCycles=await loadPerformanceCycles();
     {screen==="workflow" && systemAdmin && <ScrollView contentContainerStyle={[s.container,{paddingBottom:105}]}>
       <View style={s.hero}><Text style={s.heroTitle}>مسارات الموافقات</Text><Text style={s.heroSub}>إعداد المدير المباشر ومسؤولي الخدمات والمراجعة حسب الفرع</Text></View>
       <View style={s.card}><Text style={s.title}>1. تعيين المدير المباشر لموظف واحد</Text><Text style={s.sub}>ابحث بالاسم أو الرقم الوظيفي، ثم اختر الموظف من القائمة المنسدلة. البحث يشمل جميع الموظفين النشطين المحملين من قاعدة البيانات.</Text>
-        <Pressable style={s.dropdownButton} onPress={()=>setWorkflowEmployeePickerOpen(v=>!v)}><Text style={s.dropdownButtonText}>{workflowSelectedEmployee?`${employeeNameOf(workflowSelectedEmployee)} — ${employeeNoOf(workflowSelectedEmployee)}`:"اضغط لاختيار الموظف"}</Text><Text style={s.dropdownArrow}>{workflowEmployeePickerOpen?"▲":"▼"}</Text></Pressable>
-        {workflowEmployeePickerOpen&&<View style={s.dropdownPanel}><TextInput value={workflowSearch} onChangeText={setWorkflowSearch} style={s.input} placeholder="ابحث بالاسم أو الرقم الوظيفي" placeholderTextColor="#9AA3AD" textAlign="right"/><Text style={s.smallMuted}>نتائج البحث: {filteredWorkflowEmployees.length} موظف</Text><ScrollView nestedScrollEnabled style={s.dropdownList} keyboardShouldPersistTaps="handled">{filteredWorkflowEmployees.map((r:any)=>{
-          const no=employeeNoOf(r); const selected=employeeNoOf(workflowSelectedEmployee)===no;
-          const currentManager=String(pick(r,["manager_employee_number","manager_number"],""));
-          const currentBranch=String(pick(r,["branch_code"],""));
-          return <Pressable key={no} onPress={()=>{setWorkflowSelectedEmployee(r);setWorkflowManager(currentManager);if(currentBranch)setWorkflowBranch(currentBranch);setWorkflowEmployeePickerOpen(false);}} style={[s.dropdownOption,selected&&s.dropdownOptionActive]}><Text style={[s.dropdownOptionText,selected&&{color:C.dark,fontWeight:"800"}]}>{employeeNameOf(r)} — {no}</Text></Pressable>;
-        })}{!filteredWorkflowEmployees.length&&<Text style={s.empty}>لا توجد نتائج مطابقة.</Text>}</ScrollView></View>}
+        <PickerField label="الموظف" placeholder="ابحث واختر الموظف بالاسم أو الرقم" values={filteredWorkflowEmployees.map((r:any)=>({value:employeeNoOf(r),label:`${employeeNameOf(r)} — ${employeeNoOf(r)}`}))} value={employeeNoOf(workflowSelectedEmployee)} onChange={(no)=>{const r=filteredWorkflowEmployees.find((x:any)=>employeeNoOf(x)===no);if(!r)return;setWorkflowSelectedEmployee(r);setWorkflowManager(String(pick(r,["manager_employee_number","manager_number"],"")));const branch=String(pick(r,["branch_code"],""));if(branch)setWorkflowBranch(branch);}} searchable/>
         {workflowSelectedEmployee&&<View style={s.selectedPanel}><Text style={s.label}>الموظف المحدد: {employeeNameOf(workflowSelectedEmployee)} ({employeeNoOf(workflowSelectedEmployee)})</Text>
           <PickerField label="الفرع" placeholder="اختر الفرع" values={workflowData.branches.map((b:any)=>({value:branchCodeOf(b),label:branchNameOf(b)}))} value={workflowBranch} onChange={setWorkflowBranch} searchable={workflowData.branches.length>6}/>
           <PickerField label="المدير المباشر" placeholder="اختر المدير المباشر" values={workflowData.managers.map((m:any)=>({value:employeeNoOf(m),label:`${employeeNameOf(m)} (${employeeNoOf(m)})`}))} value={workflowManager} onChange={setWorkflowManager} searchable/>
@@ -2537,8 +2584,7 @@ const refreshedCycles=await loadPerformanceCycles();
       </View>
       <View style={s.card}><Text style={s.title}>2. إسناد مجموعة موظفين إلى مدير مباشر</Text><Text style={s.sub}>اختر المدير أولاً، ثم ابحث عن الموظفين وحددهم دفعة واحدة. يمكنك تحديد كل نتائج البحث أو إلغاء تحديدها. لا يقتصر الاختيار على أول عدد من الموظفين.</Text>
         <Text style={s.label}>المدير المباشر</Text>
-        <Pressable style={s.dropdownButton} onPress={()=>setWorkflowBulkManagerPickerOpen(v=>!v)}><Text style={s.dropdownButtonText}>{workflowBulkManager?(()=>{const m=workflowData.managers.find((x:any)=>employeeNoOf(x)===workflowBulkManager);return m?`${employeeNameOf(m)} — ${workflowBulkManager}`:workflowBulkManager;})():"اختر المدير المباشر"}</Text><Text style={s.dropdownArrow}>{workflowBulkManagerPickerOpen?"▲":"▼"}</Text></Pressable>
-        {workflowBulkManagerPickerOpen&&<View style={s.dropdownPanel}><TextInput value={workflowBulkManagerSearch} onChangeText={setWorkflowBulkManagerSearch} style={s.input} placeholder="ابحث عن المدير بالاسم أو الرقم" placeholderTextColor="#9AA3AD" textAlign="right"/><ScrollView nestedScrollEnabled style={s.dropdownList} keyboardShouldPersistTaps="handled">{filteredBulkManagers.map((m:any)=><Pressable key={employeeNoOf(m)} onPress={()=>{setWorkflowBulkManager(employeeNoOf(m));setWorkflowBulkManagerPickerOpen(false);}} style={[s.dropdownOption,workflowBulkManager===employeeNoOf(m)&&s.dropdownOptionActive]}><Text style={s.dropdownOptionText}>{employeeNameOf(m)} — {employeeNoOf(m)}</Text></Pressable>)}{!filteredBulkManagers.length&&<Text style={s.empty}>لا يوجد مدير مطابق.</Text>}</ScrollView></View>}
+        <PickerField label="المدير المباشر" placeholder="ابحث واختر المدير بالاسم أو الرقم" values={filteredBulkManagers.map((m:any)=>({value:employeeNoOf(m),label:`${employeeNameOf(m)} — ${employeeNoOf(m)}`}))} value={workflowBulkManager} onChange={setWorkflowBulkManager} searchable/>
         <PickerField label="فرع التعيين" placeholder="اختر الفرع" values={workflowData.branches.map((b:any)=>({value:branchCodeOf(b),label:branchNameOf(b)}))} value={workflowBranch} onChange={setWorkflowBranch} searchable={workflowData.branches.length>6}/>
         <Text style={s.label}>البحث وتحديد الموظفين</Text><TextInput value={workflowBulkEmployeeSearch} onChangeText={setWorkflowBulkEmployeeSearch} style={s.input} placeholder="الاسم أو الرقم الوظيفي" placeholderTextColor="#9AA3AD" textAlign="right"/>
         <View style={s.bulkActions}><Text style={s.smallMuted}>المحددون: {workflowBulkSelectedEmployees.length} من إجمالي {workflowData.employees.length}</Text><View style={s.bulkActionButtons}><Pressable onPress={()=>setWorkflowBulkSelectedEmployees(prev=>Array.from(new Set([...prev,...filteredBulkEmployees.map((r:any)=>employeeNoOf(r))])))} style={s.smallAction}><Text style={s.smallActionText}>تحديد نتائج البحث</Text></Pressable><Pressable onPress={()=>setWorkflowBulkSelectedEmployees(prev=>prev.filter(no=>!filteredBulkEmployees.some((r:any)=>employeeNoOf(r)===no)))} style={s.smallAction}><Text style={s.smallActionText}>إلغاء نتائج البحث</Text></Pressable><Pressable onPress={()=>setWorkflowBulkSelectedEmployees([])} style={s.smallAction}><Text style={s.smallActionText}>إلغاء الكل</Text></Pressable></View></View>
@@ -2559,23 +2605,43 @@ const refreshedCycles=await loadPerformanceCycles();
         <Text style={s.sectionTitle}>التعيينات الحالية</Text>
         {workflowData.branch_approvers.map((a:any,i:number)=><View key={String(pick(a,["id"],i))} style={s.responseCard}><Text style={s.responseTitle}>{String(pick(a,["branch_name","branch_code"],"فرع"))} — {pick(a,["role_code"],"")==="SERVICES_ADMIN"?"الخدمات الإدارية":"المراجعة"}</Text><Text style={s.smallMuted}>{employeeNameOf(a)} — {employeeNoOf(a)}</Text></View>)}
       </View>
-      <Btn title="تحديث البيانات" secondary disabled={busy} onPress={async()=>{setBusy(true);try{await loadWorkflowManagementData();}catch(e:any){Alert.alert("تعذر التحديث",errText(e));}finally{setBusy(false);}}}/>
+      <Btn title="تحديث البيانات" secondary disabled={busy} onPress={async()=>{setBusy(true);try{await loadWorkflowManagementData();}catch(e:any){showAppAlert("تعذر التحديث",errText(e));}finally{setBusy(false);}}}/>
       <Btn title="العودة إلى الرئيسية" secondary onPress={()=>setScreen("dashboard")}/>
     </ScrollView>}
     <Modal visible={!!actionDialog} transparent animationType="fade" statusBarTranslucent onRequestClose={()=>setActionDialog(null)}>
       <View style={s.dialogBackdrop}><View style={s.actionDialogCard}>
-        <View style={[s.actionDialogIcon,{backgroundColor:actionDialog?.kind==="success"?"#EAF7EF":"#FFF1F2"}]}><Ionicons name={actionDialog?.kind==="success"?"checkmark-circle":"help-circle"} size={38} color={actionDialog?.kind==="success"?C.success:C.primary}/></View>
-        <Text style={s.actionDialogTitle}>{actionDialog?.title||"تأكيد العملية"}</Text><Text style={s.actionDialogMessage}>{actionDialog?.message||""}</Text>
-        <View style={s.actionDialogActions}>{actionDialog?.kind==="confirm"&&<Pressable style={s.actionDialogCancel} onPress={()=>setActionDialog(null)}><Text style={s.actionDialogCancelText}>إلغاء</Text></Pressable>}<Pressable style={s.actionDialogPrimary} onPress={()=>{const fn=actionDialog?.onConfirm;const success=actionDialog?.kind==="success";setActionDialog(null);if(fn)fn();else if(success&&actionDialog?.button==="متابعة الطلبات")setScreen("employeeRequestsHub");}}><Text style={s.actionDialogPrimaryText}>{actionDialog?.button||"موافق"}</Text></Pressable></View>
+        <View style={[s.actionDialogIcon,{backgroundColor:actionDialog?.kind==="success"||actionDialog?.tone==="success"?"#EAF7EF":actionDialog?.tone==="error"?"#FDEBEC":"#FFF1F2"}]}>
+          <Ionicons name={actionDialog?.kind==="success"||actionDialog?.tone==="success"?"checkmark-circle":actionDialog?.tone==="error"?"close-circle":actionDialog?.tone==="info"?"information-circle":"alert-circle"} size={38} color={actionDialog?.kind==="success"||actionDialog?.tone==="success"?C.success:actionDialog?.tone==="error"?C.primary:C.dark}/>
+        </View>
+        <Text style={s.actionDialogTitle}>{actionDialog?.title||"تنبيه"}</Text>
+        <Text style={s.actionDialogMessage}>{actionDialog?.message||""}</Text>
+        {actionDialog?.kind==="alert" ? <View style={[s.actionDialogActions,{flexWrap:"wrap"}]}>
+          {(actionDialog?.buttons||[{text:"موافق"}]).map((button:any,index:number)=>{
+            const cancel=button?.style==="cancel", destructive=button?.style==="destructive";
+            return <Pressable key={`${String(button?.text||"action")}-${index}`} style={[s.actionDialogPrimary,{flex:1,minWidth:"42%",backgroundColor:cancel?"#FFFFFF":destructive?"#A71922":C.primary,borderWidth:cancel?1:0,borderColor:C.border}]} onPress={()=>{const fn=button?.onPress;setActionDialog(null);if(typeof fn==="function")fn();}}>
+              <Text style={[s.actionDialogPrimaryText,{color:cancel?C.text:"#FFFFFF"}]}>{button?.text||"موافق"}</Text>
+            </Pressable>;
+          })}
+        </View> : <View style={s.actionDialogActions}>
+          {actionDialog?.kind==="confirm"&&<Pressable style={s.actionDialogCancel} onPress={()=>setActionDialog(null)}><Text style={s.actionDialogCancelText}>إلغاء</Text></Pressable>}
+          <Pressable style={s.actionDialogPrimary} onPress={()=>{const fn=actionDialog?.onConfirm;const success=actionDialog?.kind==="success";setActionDialog(null);if(fn)fn();else if(success&&actionDialog?.button==="متابعة الطلبات")setScreen("employeeRequestsHub");}}><Text style={s.actionDialogPrimaryText}>{actionDialog?.button||"موافق"}</Text></Pressable>
+        </View>}
       </View></View>
     </Modal>
     <Modal visible={requestHubFilterOpen} transparent animationType="slide" statusBarTranslucent onRequestClose={()=>setRequestHubFilterOpen(false)}>
       <View style={s.sheetRoot}><Pressable style={s.sheetBackdrop} onPress={()=>setRequestHubFilterOpen(false)}/><View style={s.sheetPanel}>
         <View style={s.sheetHandle}/><View style={s.sheetHeader}><Pressable onPress={()=>setRequestHubFilterOpen(false)} style={s.sheetClose}><Ionicons name="close" size={22} color={C.text}/></Pressable><Text style={s.sheetTitle}>تصفية وفرز الطلبات</Text><View style={{width:38}}/></View>
-        <Text style={s.label}>ترتيب النتائج</Text>
-        <View style={s.sortChoices}>{[{value:"NEWEST",label:"الأحدث أولاً"},{value:"OLDEST",label:"الأقدم أولاً"},{value:"STATUS",label:"حسب الحالة"}].map(o=><Pressable key={o.value} onPress={()=>setRequestHubSort(o.value)} style={[s.sortChoice,requestHubSort===o.value&&s.sortChoiceActive]}><Text style={[s.sortChoiceText,requestHubSort===o.value&&s.sortChoiceTextActive]}>{o.label}</Text></Pressable>)}</View>
-        <DatePickerField label="من تاريخ" value={requestHubFrom} onChange={setRequestHubFrom}/><DatePickerField label="إلى تاريخ" value={requestHubTo} onChange={setRequestHubTo}/>
-        <View style={s.filterFooter}><Pressable style={s.resetFilterButton} onPress={()=>{setRequestHubSearch("");setRequestHubStatus("ALL");setRequestHubFrom("");setRequestHubTo("");setRequestHubSort("NEWEST");}}><Text style={s.resetFilterText}>إعادة تعيين</Text></Pressable><Pressable style={s.applyFilterButton} onPress={()=>setRequestHubFilterOpen(false)}><Text style={s.applyFilterText}>تطبيق التصفية ({requestHubFiltered.length})</Text></Pressable></View>
+        <ScrollView style={{maxHeight:520}} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <Text style={s.label}>الحالة</Text>
+          <View style={s.sortChoices}>{[{value:"ALL",label:"الكل"},{value:"REVIEW",label:"قيد الاعتماد"},{value:"APPROVED",label:"معتمد"},{value:"REJECTED",label:"مرفوض"}].map(o=><Pressable key={o.value} onPress={()=>setRequestHubStatus(o.value)} style={[s.sortChoice,requestHubStatus===o.value&&s.sortChoiceActive]}><Text style={[s.sortChoiceText,requestHubStatus===o.value&&s.sortChoiceTextActive]}>{o.label}</Text></Pressable>)}</View>
+          <PickerField label="القسم" placeholder="كل الأقسام" values={[{value:"ALL",label:"كل الأقسام"},...requestHubDepartmentOptions.map((v:string)=>({value:v,label:v}))]} value={requestHubDepartment} onChange={setRequestHubDepartment} searchable={requestHubDepartmentOptions.length>5}/>
+          <PickerField label="الوجهة" placeholder="كل الوجهات" values={[{value:"ALL",label:"كل الوجهات"},...requestHubDestinationOptions.map((v:string)=>({value:v,label:v}))]} value={requestHubDestination} onChange={setRequestHubDestination} searchable={requestHubDestinationOptions.length>5}/>
+          <PickerField label="نوع الطلب / الخدمة" placeholder="كل الأنواع" values={[{value:"ALL",label:"كل الأنواع"},...requestHubServiceOptions.map((v:string)=>({value:v,label:v}))]} value={requestHubServiceType} onChange={setRequestHubServiceType} searchable={requestHubServiceOptions.length>5}/>
+          <DatePickerField label="من تاريخ" value={requestHubFrom} onChange={setRequestHubFrom} rangeStart={requestHubFrom} rangeEnd={requestHubTo}/><DatePickerField label="إلى تاريخ" value={requestHubTo} onChange={setRequestHubTo} rangeStart={requestHubFrom} rangeEnd={requestHubTo}/>
+          <Text style={s.label}>ترتيب النتائج</Text>
+          <View style={s.sortChoices}>{[{value:"NEWEST",label:"الأحدث أولاً"},{value:"OLDEST",label:"الأقدم أولاً"},{value:"STATUS",label:"حسب الحالة"}].map(o=><Pressable key={o.value} onPress={()=>setRequestHubSort(o.value)} style={[s.sortChoice,requestHubSort===o.value&&s.sortChoiceActive]}><Text style={[s.sortChoiceText,requestHubSort===o.value&&s.sortChoiceTextActive]}>{o.label}</Text></Pressable>)}</View>
+        </ScrollView>
+        <View style={s.filterFooter}><Pressable style={s.resetFilterButton} onPress={()=>{setRequestHubSearch("");setRequestHubStatus("ALL");setRequestHubFrom("");setRequestHubTo("");setRequestHubSort("NEWEST");setRequestHubDepartment("ALL");setRequestHubDestination("ALL");setRequestHubServiceType("ALL");}}><Text style={s.resetFilterText}>إعادة تعيين</Text></Pressable><Pressable style={s.applyFilterButton} onPress={()=>setRequestHubFilterOpen(false)}><Text style={s.applyFilterText}>تطبيق التصفية ({requestHubFiltered.length})</Text></Pressable></View>
       </View></View>
     </Modal>
     {screen!=="login" && screen!=="survey" && screen!=="result" && <BottomNav current={screen} onHome={()=>setScreen("dashboard")} onNotifications={()=>setScreen("notifications")} onSettings={()=>setScreen("settings")}/>}
@@ -2600,10 +2666,10 @@ function BottomNav({current,onHome,onNotifications,onSettings}:{current:string;o
     <Text style={[s.navLabel,active&&s.navLabelActive]}>{label}</Text>
   </Pressable>;
   return <View style={s.bottomNav}>
-    {item("information-circle-outline","عنا YCPD",false,()=>Alert.alert("عن YCPD","الشركة اليمنية لصناعة الطلاء ومشتقاته المحدودة"))}
+    {item("information-circle-outline","عنا YCPD",false,()=>showAppAlert("عن YCPD","الشركة اليمنية لصناعة الطلاء ومشتقاته المحدودة"))}
     {item("notifications-outline","إشعارات",current==="notifications",onNotifications)}
     {item("home-outline","الرئيسية",current==="dashboard",onHome)}
-    {item("share-social-outline","تابعنا",false,()=>Alert.alert("تابعنا","سيتم إضافة روابط حسابات الشركة عند تزويدنا بها."))}
+    {item("share-social-outline","تابعنا",false,()=>showAppAlert("تابعنا","سيتم إضافة روابط حسابات الشركة عند تزويدنا بها."))}
     {item("settings-outline","الإعدادات",current==="settings",onSettings)}
   </View>;
 }
@@ -2611,17 +2677,19 @@ function BottomNav({current,onHome,onNotifications,onSettings}:{current:string;o
 function html(v:any){return String(v??"").replace(/[&<>\"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c] as string));}
 function Field(p:any){return <View style={s.field}><Text style={s.label}>{p.label}</Text><TextInput {...p} style={s.input} placeholderTextColor="#9AA3AD" textAlign="right" autoCapitalize="none"/></View>;}
 function Choices({label,values,value,onChange}:{label:string;values:string[];value:string;onChange:(v:string)=>void}){return <PickerField label={label} placeholder={`اختر ${label}`} values={values.map(v=>({value:v,label:v}))} value={value} onChange={onChange} searchable={values.length>6}/>;}
-function DatePickerField({label,value,onChange,includeTime=false}:{label:string;value:string;onChange:(v:string)=>void;includeTime?:boolean}){
-  const parse=(v:string)=>{const m=String(v||"").match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})$/);if(!m)return new Date();const d=new Date(Number(m[3]),Number(m[2])-1,Number(m[1]));return Number.isNaN(d.getTime())?new Date():d;};
+function DatePickerField({label,value,onChange,includeTime=false,rangeStart,rangeEnd}:{label:string;value:string;onChange:(v:string)=>void;includeTime?:boolean;rangeStart?:string;rangeEnd?:string}){
+  const parse=(v:string)=>{const raw=String(v||"").trim();const iso=raw.match(/^(\d{4})-(\d{2})-(\d{2})/);const local=raw.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})/);let d:Date;if(iso)d=new Date(Number(iso[1]),Number(iso[2])-1,Number(iso[3]));else if(local)d=new Date(Number(local[3]),Number(local[2])-1,Number(local[1]));else d=new Date(raw);return Number.isNaN(d.getTime())?new Date():d;};
   const [visible,setVisible]=useState(false);const [month,setMonth]=useState(()=>{const d=parse(value);return new Date(d.getFullYear(),d.getMonth(),1);});const [selected,setSelected]=useState(()=>parse(value));const [hour,setHour]=useState("09");const [minute,setMinute]=useState("00");
   const monthNames=["يناير","فبراير","مارس","أبريل","مايو","يونيو","يوليو","أغسطس","سبتمبر","أكتوبر","نوفمبر","ديسمبر"];
   const first=new Date(month.getFullYear(),month.getMonth(),1).getDay();const days=new Date(month.getFullYear(),month.getMonth()+1,0).getDate();const cells=Array.from({length:Math.ceil((first+days)/7)*7},(_,i)=>{const n=i-first+1;return n>0&&n<=days?n:null;});
   const same=(n:number)=>selected.getFullYear()===month.getFullYear()&&selected.getMonth()===month.getMonth()&&selected.getDate()===n;
-  const commit=()=>{const d=String(selected.getDate()).padStart(2,"0"),m=String(selected.getMonth()+1).padStart(2,"0");onChange(`${d}/${m}/${selected.getFullYear()}${includeTime?` ${hour}:${minute}`:""}`);setVisible(false);};
+  const rangeBounds=(()=>{const a=rangeStart?parse(rangeStart).setHours(0,0,0,0):0;const b=rangeEnd?parse(rangeEnd).setHours(0,0,0,0):0;return a&&b?[Math.min(a,b),Math.max(a,b)]:null;})();
+  const inRange=(n:number)=>{if(!rangeBounds)return false;const d=new Date(month.getFullYear(),month.getMonth(),n).getTime();return d>=rangeBounds[0]&&d<=rangeBounds[1];};
+  const commit=()=>{const h=Math.min(23,Math.max(0,Number(hour)||0)),mi=Math.min(59,Math.max(0,Number(minute)||0));const d=String(selected.getDate()).padStart(2,"0"),m=String(selected.getMonth()+1).padStart(2,"0");onChange(`${d}/${m}/${selected.getFullYear()}${includeTime?` ${String(h).padStart(2,"0")}:${String(mi).padStart(2,"0")}`:""}`);setVisible(false);};
   return <View style={s.field}><Text style={s.label}>{label}</Text><Pressable onPress={()=>{const d=parse(value);setSelected(d);setMonth(new Date(d.getFullYear(),d.getMonth(),1));setVisible(true);}} style={s.pickerInput}><Ionicons name="calendar-outline" size={19} color={C.dark}/><Text style={[s.pickerValue,!value&&s.pickerPlaceholder]}>{value||"اختر التاريخ"}</Text></Pressable>
     <Modal visible={visible} transparent animationType="slide" statusBarTranslucent onRequestClose={()=>setVisible(false)}><View style={s.sheetRoot}><Pressable style={s.sheetBackdrop} onPress={()=>setVisible(false)}/><View style={s.sheetPanel}><View style={s.sheetHandle}/><View style={s.sheetHeader}><Pressable onPress={()=>setVisible(false)} style={s.sheetClose}><Ionicons name="close" size={22} color={C.text}/></Pressable><Text style={s.sheetTitle}>اختر {label}</Text><View style={{width:38}}/></View>
       <View style={s.calendarHeader}><Pressable style={s.calendarNav} onPress={()=>setMonth(new Date(month.getFullYear(),month.getMonth()-1,1))}><Ionicons name="chevron-forward" size={20} color={C.primary}/></Pressable><Text style={s.calendarMonth}>{monthNames[month.getMonth()]} {month.getFullYear()}</Text><Pressable style={s.calendarNav} onPress={()=>setMonth(new Date(month.getFullYear(),month.getMonth()+1,1))}><Ionicons name="chevron-back" size={20} color={C.primary}/></Pressable></View>
-      <View style={s.calendarGrid}>{["ح","ن","ث","ر","خ","ج","س"].map((x,i)=><Text key={i} style={s.calendarWeek}>{x}</Text>)}{cells.map((n,i)=>n===null?<View key={`e${i}`} style={s.calendarCell}/>:<Pressable key={i} onPress={()=>setSelected(new Date(month.getFullYear(),month.getMonth(),n))} style={[s.calendarCell,s.calendarDay,same(n)&&s.calendarDayActive]}><Text style={[s.calendarDayText,same(n)&&s.calendarDayTextActive]}>{n}</Text></Pressable>)}</View>
+      <View style={s.calendarGrid}>{["أح","إث","ث","أر","خ","ج","س"].map((x,i)=><Text key={i} style={s.calendarWeek}>{x}</Text>)}{cells.map((n,i)=>n===null?<View key={`e${i}`} style={s.calendarCell}/>:<Pressable key={i} onPress={()=>setSelected(new Date(month.getFullYear(),month.getMonth(),n))} style={[s.calendarCell,s.calendarDay,inRange(n)&&s.calendarDayInRange,same(n)&&s.calendarDayActive]}><Text style={[s.calendarDayText,same(n)&&s.calendarDayTextActive]}>{n}</Text></Pressable>)}</View>
       {includeTime&&<View style={s.timeRow}><Text style={s.label}>الوقت</Text><TextInput value={hour} onChangeText={v=>setHour(v.replace(/\D/g,"").slice(0,2))} keyboardType="numeric" placeholder="09" style={[s.input,{width:65,minHeight:42}]}/><Text>:</Text><TextInput value={minute} onChangeText={v=>setMinute(v.replace(/\D/g,"").slice(0,2))} keyboardType="numeric" placeholder="00" style={[s.input,{width:65,minHeight:42}]}/></View>}
       <Btn title="تأكيد الاختيار" onPress={commit}/></View></View></Modal></View>;
 }
@@ -2650,6 +2718,7 @@ const s=StyleSheet.create({
   pickerInput:{minHeight:54,borderWidth:1,borderColor:"#D1D1D1",borderRadius:14,backgroundColor:"#FFFFFF",paddingHorizontal:15,paddingVertical:12,flexDirection:"row",alignItems:"center",gap:10},pickerValue:{flex:1,textAlign:"right",fontSize:14,color:C.text,fontWeight:"700"},pickerPlaceholder:{color:"#858B93",fontWeight:"500"},
   sheetRoot:{flex:1,justifyContent:"flex-end"},sheetBackdrop:{...StyleSheet.absoluteFillObject,backgroundColor:"rgba(20,22,26,0.42)"},sheetPanel:{backgroundColor:"#FFFFFF",borderTopLeftRadius:22,borderTopRightRadius:22,paddingHorizontal:17,paddingTop:10,paddingBottom:Platform.OS==="ios"?30:18,maxHeight:"78%",borderWidth:1,borderColor:"#E0E0E0"},sheetHandle:{alignSelf:"center",width:42,height:5,borderRadius:5,backgroundColor:"#C9CDD2",marginBottom:13},sheetHeader:{flexDirection:"row-reverse",alignItems:"center",justifyContent:"space-between",marginBottom:14},sheetTitle:{fontSize:18,fontWeight:"900",color:C.text,textAlign:"right",flex:1},sheetClose:{width:38,height:38,borderRadius:19,backgroundColor:"#F3F3F3",alignItems:"center",justifyContent:"center"},sheetSearchWrap:{minHeight:48,borderWidth:1,borderColor:"#DADDE1",borderRadius:12,backgroundColor:"#F8F8F8",flexDirection:"row-reverse",alignItems:"center",paddingHorizontal:12,marginBottom:8},sheetSearch:{flex:1,paddingVertical:9,paddingHorizontal:8,fontSize:14,color:C.text,textAlign:"right"},sheetOptions:{flexGrow:0,marginBottom:3},sheetOption:{minHeight:53,flexDirection:"row-reverse",alignItems:"center",justifyContent:"space-between",paddingHorizontal:10,paddingVertical:12,borderBottomWidth:1,borderBottomColor:"#F0F0F0",borderRadius:10},sheetOptionActive:{backgroundColor:"#FFF2F3"},sheetOptionText:{fontSize:14,color:C.text,textAlign:"right",fontWeight:"600"},sheetOptionDescription:{fontSize:11,color:C.muted,textAlign:"right",marginTop:3},
   dialogBackdrop:{flex:1,backgroundColor:"rgba(15,18,22,0.48)",alignItems:"center",justifyContent:"center",padding:22},actionDialogCard:{width:"100%",backgroundColor:"#FFFFFF",borderRadius:18,padding:20,borderWidth:1,borderColor:"#E0E0E0",alignItems:"center",shadowColor:"#000",shadowOpacity:.16,shadowRadius:14,elevation:8},actionDialogIcon:{width:66,height:66,borderRadius:33,alignItems:"center",justifyContent:"center",marginBottom:12},actionDialogTitle:{fontSize:18,fontWeight:"900",color:C.text,textAlign:"center"},actionDialogMessage:{fontSize:14,color:C.muted,textAlign:"center",lineHeight:23,marginTop:8,marginBottom:16},actionDialogActions:{flexDirection:"row-reverse",gap:9,width:"100%"},actionDialogCancel:{flex:1,minHeight:46,borderRadius:12,borderWidth:1,borderColor:C.border,alignItems:"center",justifyContent:"center"},actionDialogCancelText:{color:C.text,fontWeight:"800"},actionDialogPrimary:{flex:1,minHeight:46,borderRadius:12,backgroundColor:C.primary,alignItems:"center",justifyContent:"center"},actionDialogPrimaryText:{color:"#FFFFFF",fontWeight:"900"},
-  calendarHeader:{flexDirection:"row",alignItems:"center",justifyContent:"space-between",paddingVertical:8},calendarNav:{width:38,height:38,borderRadius:19,backgroundColor:"#FFF2F3",alignItems:"center",justifyContent:"center"},calendarMonth:{fontSize:16,fontWeight:"900",color:C.text},calendarGrid:{flexDirection:"row",flexWrap:"wrap",justifyContent:"flex-start"},calendarWeek:{width:"14.2857%",textAlign:"center",paddingVertical:9,color:C.muted,fontWeight:"800"},calendarCell:{width:"14.2857%",height:42,alignItems:"center",justifyContent:"center"},calendarDay:{borderRadius:21},calendarDayActive:{backgroundColor:C.primary},calendarDayText:{color:C.text,fontWeight:"600"},calendarDayTextActive:{color:"#FFFFFF",fontWeight:"900"},timeRow:{flexDirection:"row-reverse",alignItems:"center",justifyContent:"center",gap:9,paddingTop:12},
+  calendarHeader:{flexDirection:"row",alignItems:"center",justifyContent:"space-between",paddingVertical:8},calendarNav:{width:38,height:38,borderRadius:19,backgroundColor:"#FFF2F3",alignItems:"center",justifyContent:"center"},calendarMonth:{fontSize:16,fontWeight:"900",color:C.text},calendarGrid:{flexDirection:"row",flexWrap:"wrap",justifyContent:"flex-start"},calendarWeek:{width:"14.2857%",textAlign:"center",paddingVertical:9,color:C.muted,fontWeight:"800"},calendarCell:{width:"14.2857%",height:42,alignItems:"center",justifyContent:"center"},calendarDay:{borderRadius:21},calendarDayInRange:{backgroundColor:"#FCE3E5"},calendarDayActive:{backgroundColor:C.primary},calendarDayText:{color:C.text,fontWeight:"600"},calendarDayTextActive:{color:"#FFFFFF",fontWeight:"900"},timeRow:{flexDirection:"row-reverse",alignItems:"center",justifyContent:"center",gap:9,paddingTop:12},
+  reportFilterGrid:{flexDirection:"row-reverse",gap:8},
   requestSearchRow:{flexDirection:"row-reverse",alignItems:"center",gap:9,marginHorizontal:15,marginTop:8,marginBottom:6},requestSearchBox:{flex:1,minHeight:48,borderWidth:1,borderColor:"#D1D1D1",borderRadius:13,backgroundColor:"#FFFFFF",flexDirection:"row-reverse",alignItems:"center",paddingHorizontal:11},requestSearchInput:{flex:1,paddingVertical:9,paddingHorizontal:7,color:C.text,fontSize:13},requestFilterButton:{minHeight:48,paddingHorizontal:14,borderRadius:13,backgroundColor:C.primary,flexDirection:"row-reverse",alignItems:"center",justifyContent:"center",gap:6},requestFilterButtonText:{color:"#FFFFFF",fontWeight:"900",fontSize:13},sortChoices:{flexDirection:"row-reverse",gap:7,marginBottom:12},sortChoice:{flex:1,paddingVertical:11,paddingHorizontal:5,borderWidth:1,borderColor:C.border,borderRadius:11,alignItems:"center"},sortChoiceActive:{backgroundColor:"#FFF1F2",borderColor:C.primary},sortChoiceText:{fontSize:11,color:C.text,fontWeight:"700"},sortChoiceTextActive:{color:C.primary,fontWeight:"900"},filterFooter:{flexDirection:"row-reverse",gap:9,marginTop:12},resetFilterButton:{flex:1,minHeight:48,borderWidth:1,borderColor:C.border,borderRadius:12,alignItems:"center",justifyContent:"center",backgroundColor:"#FFFFFF"},resetFilterText:{color:C.text,fontWeight:"800"},applyFilterButton:{flex:1.5,minHeight:48,borderRadius:12,alignItems:"center",justifyContent:"center",backgroundColor:C.primary},applyFilterText:{color:"#FFFFFF",fontWeight:"900"}
 });

@@ -1,23 +1,34 @@
+
 {
-"expo": {
-"name": "الخدمات الإدارية",
-"slug": "administrative-services",
-"version": "2.1.37",
-"orientation": "portrait",
-"userInterfaceStyle": "light",
-"icon": "./icon.png",
-"splash": {
-"resizeMode": "contain",
-"backgroundColor": "#C0272D"
-},
-"android": {
-"package": "com.company.employee.survey",
-"versionCode": 38,
-"minSdkVersion": 28,
-"adaptiveIcon": {
-"foregroundImage": "./icon.png",
-"backgroundColor": "#FFFFFF"
-}
-}
-}
+  "expo": {
+    "name": "الخدمات الإدارية",
+    "slug": "administrative-services",
+    "version": "2.1.37",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "icon": "./icon.png",
+    "splash": {
+      "resizeMode": "contain",
+      "backgroundColor": "#C0272D"
+    },
+    "plugins": [
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "يسمح للتطبيق باستخدام الكاميرا لإرفاق الصور بالطلبات.",
+          "photosPermission": "يسمح للتطبيق بالوصول إلى الصور لاختيار مرفقات الطلبات.",
+          "microphonePermission": false
+        }
+      ]
+    ],
+    "android": {
+      "package": "com.company.employee.survey",
+      "versionCode": 38,
+      "minSdkVersion": 28,
+      "adaptiveIcon": {
+        "foregroundImage": "./icon.png",
+        "backgroundColor": "#FFFFFF"
+      }
+    }
+  }
 }

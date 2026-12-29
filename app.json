@@ -2,7 +2,7 @@
 "expo": {
 "name": "الخدمات الإدارية",
 "slug": "administrative-services",
-"version": "2.1.36",
+"version": "2.1.37",
 "orientation": "portrait",
 "userInterfaceStyle": "light",
 "icon": "./icon.png",
@@ -12,7 +12,7 @@
 },
 "android": {
 "package": "com.company.employee.survey",
-"versionCode": 37,
+"versionCode": 38,
 "minSdkVersion": 28,
 "adaptiveIcon": {
 "foregroundImage": "./icon.png",
